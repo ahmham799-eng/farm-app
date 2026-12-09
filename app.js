@@ -285,16 +285,23 @@ function showPage(page, keepEdit) {
       <p id="txMsg" style="margin-top:12px; color:#4ade80;"></p>
     `;
     renderTxTypeOptions();
-  } else if (page === "list-tx") {
-    title.innerText = "بيان معاملات - للمحاسب";
-    body.innerHTML = `
-      <div style="display:flex; gap:8px; margin-bottom:16px;">
-        <input type="text" id="txSearch" oninput="renderTxCards()" placeholder="🔍 بحث بالوصف أو النوع..." style="flex:1; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+  } body.innerHTML = `
+      <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+        <input type="text" id="txSearch" oninput="renderTxCards()" placeholder="🔍 بحث بالوصف أو النوع..." style="flex:2; min-width:160px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
         <button onclick="toggleSort('list-tx')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
         <button onclick="exportTxCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
         <button onclick="showPage('add-tx')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
       </div>
+      <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
+        <span style="color:#a1a1aa; font-size:13px;">من:</span>
+        <input type="date" id="txFromDate" onchange="renderTxCards()" style="flex:1; min-width:130px; padding:8px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <span style="color:#a1a1aa; font-size:13px;">إلى:</span>
+        <input type="date" id="txToDate" onchange="renderTxCards()" style="flex:1; min-width:130px; padding:8px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button onclick="clearTxDates()" style="background:#3f3f46; color:white; border:none; padding:8px 12px; border-radius:8px; cursor:pointer;">الكل</button>
+      </div>
+      <div id="txPeriodSummary" style="margin-bottom:14px;"></div>
       <div id="txCards"></div>
+    
     `;
     renderTxCards();
   } else if (page === "balance") {
@@ -592,7 +599,7 @@ function showPage(page, keepEdit) {
     `;
     applyRolePresetToForm();
     renderUsersList();
-  }
+  
 }
 
 function applyRolePresetToForm() {
@@ -988,15 +995,33 @@ function editItem(docId) {
   document.getElementById("saveItemBtn").innerText = "حفظ التعديل";
 }
 
-function renderTxCards() {
-  let container = document.getElementById("txCards");
-  if (!container) return;
-  let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
-  let list = transactions.filter((tx) =>
-    tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)
-  );
-  if (sortNewestFirst) list = list.slice().reverse();
+function clearTxDates() {
+  document.getElementById("txFromDate").value = "";
+  document.getElementById("txToDate").value = "";
+  renderTxCards();
+}
 
+let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
+  let fromD = document.getElementById("txFromDate")?.value || "";
+  let toD = document.getElementById("txToDate")?.value || "";
+  let list = transactions.filter((tx) =>
+    (tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)) &&
+    (!fromD || tx.date >= fromD) &&
+    (!toD || tx.date <= toD)
+  );
+
+  let sumIn = 0, sumOut = 0;
+  list.forEach((tx) => { sumIn += tx.income || 0; sumOut += tx.expense || 0; });
+  let sumEl = document.getElementById("txPeriodSummary");
+  if (sumEl) {
+    sumEl.innerHTML = `
+      <div style="display:flex; justify-content:space-around; flex-wrap:wrap; gap:8px; background:#18181b; padding:10px; border-radius:8px; border:1px solid #3f3f46; font-size:14px;">
+        <span>الوارد: <strong style="color:#4ade80;">${sumIn.toLocaleString()}</strong></span>
+        <span>المنصرف: <strong style="color:#f87171;">${sumOut.toLocaleString()}</strong></span>
+        <span>الصافي: <strong style="color:${sumIn - sumOut >= 0 ? '#60a5fa' : '#f87171'};">${(sumIn - sumOut).toLocaleString()}</strong></span>
+      </div>
+    `;
+  }
   if (list.length === 0) {
     container.innerHTML = "<p style='color:#a1a1aa;'>مفيش معاملات مطابقة للبحث.</p>";
     return;
@@ -1037,7 +1062,6 @@ function renderTxCards() {
   }).join("");
 
   container.innerHTML = html + `<p style="margin-top:12px; color:#a1a1aa;">المجموع: <strong>${list.length}</strong></p>`;
-}
 
 function editTx(docId) {
   let tx = transactions.find((t) => t.docId === docId);
