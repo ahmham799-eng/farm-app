@@ -291,6 +291,7 @@ function showPage(page, keepEdit) {
       <div style="display:flex; gap:8px; margin-bottom:16px;">
         <input type="text" id="txSearch" oninput="renderTxCards()" placeholder="🔍 بحث بالوصف أو النوع..." style="flex:1; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
         <button onclick="toggleSort('list-tx')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
+        <button onclick="exportTxCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
         <button onclick="showPage('add-tx')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
       </div>
       <div id="txCards"></div>
@@ -329,6 +330,7 @@ function showPage(page, keepEdit) {
       <div style="display:flex; gap:8px; margin-bottom:16px;">
         <input type="text" id="itemSearch" oninput="renderItemCards()" placeholder="🔍 بحث في الأصناف أو التصنيف..." style="flex:1; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
         <button onclick="toggleSort('items')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
+        <button onclick="exportItemsCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
       </div>
       <div id="itemCards"></div>
     `;
@@ -406,6 +408,7 @@ function showPage(page, keepEdit) {
         <input type="date" id="sumDateFilter" onchange="renderStockView()" style="flex:1; min-width:140px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
         <button onclick="clearStockFilters()" style="background:#3f3f46; color:white; border:none; padding:0 12px; border-radius:8px; cursor:pointer;">الكل</button>
         <button onclick="toggleStockMode()" id="stockModeBtn" style="background:#2563eb; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">عرض التفصيلي</button>
+        <button onclick="exportStockCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
         <button onclick="showPage('add-stock')" style="background:#22c55e; color:#052e16; font-weight:bold; border:none; padding:0 14px; border-radius:8px; font-size:18px; cursor:pointer;">+</button>
       </div>
       <div id="stockContainer"></div>
@@ -1338,4 +1341,74 @@ function deleteFarmTask(docId) {
 
 function toggleSidebar() {
   document.querySelector(".sidebar").classList.toggle("open");
+}
+function downloadCSV(filename, headers, rows) {
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csv = [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function exportTxCSV() {
+  let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
+  let list = transactions.filter((tx) =>
+    tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+  const headers = ["التاريخ", "الوارد", "المنصرف", "النوع", "الوصف"];
+  const rows = list.map((tx) => [tx.date, tx.income || 0, tx.expense || 0, tx.type, tx.desc]);
+  downloadCSV(`المعاملات_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
+}
+
+function exportItemsCSV() {
+  let q = (document.getElementById("itemSearch")?.value || "").trim().toLowerCase();
+  let list = stockItems.filter((i) =>
+    (i.name || "").toLowerCase().includes(q) || (i.cat || "").toLowerCase().includes(q)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+  const headers = ["اسم الصنف", "الوحدة", "التصنيف", "الرصيد الحالي"];
+  const rows = list.map((i) => [i.name, i.unit || "", i.cat || "", getItemBalance(i.name)]);
+  downloadCSV(`الأصناف_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
+}
+
+function exportStockCSV() {
+  let itemF = document.getElementById("sumItemFilter")?.value || "";
+  let dateF = document.getElementById("sumDateFilter")?.value || "";
+  let filteredMoves = stockMoves.filter((m) =>
+    (!itemF || m.item === itemF) && (!dateF || m.date === dateF)
+  );
+
+  if (!stockDetailedView) {
+    let map = {};
+    stockItems.forEach((i) => {
+      if (!itemF || i.name === itemF) {
+        map[i.name] = { label: [i.name, i.cat, i.unit].filter(Boolean).join(" - "), inQ: 0, outQ: 0 };
+      }
+    });
+    filteredMoves.forEach((m) => {
+      if (!map[m.item]) map[m.item] = { label: m.item, inQ: 0, outQ: 0 };
+      let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
+      let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
+      map[m.item].inQ += inQty;
+      map[m.item].outQ += outQty;
+    });
+    const headers = ["الصنف", "الوارد", "المنصرف", "الرصيد"];
+    const rows = Object.values(map).map((r) => [r.label, r.inQ, r.outQ, r.inQ - r.outQ]);
+    downloadCSV(`ملخص_المخازن_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
+  } else {
+    const headers = ["التاريخ", "الصنف", "الوارد", "المنصرف", "نوع التسميد", "المادة الفعالة", "الوصف"];
+    const rows = filteredMoves.slice().reverse().map((m) => {
+      let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
+      let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
+      return [m.date, m.item, inQty, outQty, m.fertType || "", m.active || "", m.note || ""];
+    });
+    downloadCSV(`حركات_المخازن_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
+  }
 }
