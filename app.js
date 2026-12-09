@@ -285,7 +285,9 @@ function showPage(page, keepEdit) {
       <p id="txMsg" style="margin-top:12px; color:#4ade80;"></p>
     `;
     renderTxTypeOptions();
-  } body.innerHTML = `
+  } else if (page === "list-tx") {
+    title.innerText = "بيان معاملات - للمحاسب";
+    body.innerHTML = `
       <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
         <input type="text" id="txSearch" oninput="renderTxCards()" placeholder="🔍 بحث بالوصف أو النوع..." style="flex:2; min-width:160px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
         <button onclick="toggleSort('list-tx')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
@@ -301,7 +303,6 @@ function showPage(page, keepEdit) {
       </div>
       <div id="txPeriodSummary" style="margin-bottom:14px;"></div>
       <div id="txCards"></div>
-    
     `;
     renderTxCards();
   } else if (page === "balance") {
@@ -599,7 +600,7 @@ function showPage(page, keepEdit) {
     `;
     applyRolePresetToForm();
     renderUsersList();
-  
+  }
 }
 
 function applyRolePresetToForm() {
@@ -1001,7 +1002,10 @@ function clearTxDates() {
   renderTxCards();
 }
 
-let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
+function renderTxCards() {
+  let container = document.getElementById("txCards");
+  if (!container) return;
+  let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
   let fromD = document.getElementById("txFromDate")?.value || "";
   let toD = document.getElementById("txToDate")?.value || "";
   let list = transactions.filter((tx) =>
@@ -1009,6 +1013,7 @@ let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
     (!fromD || tx.date >= fromD) &&
     (!toD || tx.date <= toD)
   );
+  if (sortNewestFirst) list = list.slice().reverse();
 
   let sumIn = 0, sumOut = 0;
   list.forEach((tx) => { sumIn += tx.income || 0; sumOut += tx.expense || 0; });
@@ -1022,6 +1027,7 @@ let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
       </div>
     `;
   }
+
   if (list.length === 0) {
     container.innerHTML = "<p style='color:#a1a1aa;'>مفيش معاملات مطابقة للبحث.</p>";
     return;
@@ -1062,6 +1068,7 @@ let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
   }).join("");
 
   container.innerHTML = html + `<p style="margin-top:12px; color:#a1a1aa;">المجموع: <strong>${list.length}</strong></p>`;
+}
 
 function editTx(docId) {
   let tx = transactions.find((t) => t.docId === docId);
@@ -1366,6 +1373,7 @@ function deleteFarmTask(docId) {
 function toggleSidebar() {
   document.querySelector(".sidebar").classList.toggle("open");
 }
+
 function downloadCSV(filename, headers, rows) {
   if (typeof XLSX !== "undefined") {
     const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
@@ -1390,10 +1398,15 @@ function downloadCSV(filename, headers, rows) {
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
+
 function exportTxCSV() {
   let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
+  let fromD = document.getElementById("txFromDate")?.value || "";
+  let toD = document.getElementById("txToDate")?.value || "";
   let list = transactions.filter((tx) =>
-    tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)
+    (tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)) &&
+    (!fromD || tx.date >= fromD) &&
+    (!toD || tx.date <= toD)
   );
   if (sortNewestFirst) list = list.slice().reverse();
   const headers = ["التاريخ", "الوارد", "المنصرف", "النوع", "الوصف"];
