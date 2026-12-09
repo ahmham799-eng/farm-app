@@ -21,13 +21,15 @@ let editingTxId = null, editingMoveId = null, editingItemId = null, editingTaskI
 let unsubs = [];
 
 let currentUserRole = null;
+let currentUserPerms = [];
+let currentUserCanDelete = false;
 let currentUserName = "";
 let currentUserEmail = "";
 
-const ROLE_PERMISSIONS = {
-  admin: ["add-tx", "list-tx", "balance", "add-stock", "stock-list", "items", "reports", "tasks", "users"],
-  accountant: ["add-tx", "list-tx", "balance", "reports"],
-  storekeeper: ["add-stock", "stock-list", "items", "tasks"],
+const ROLE_DEFAULT_PERMS = {
+  admin: ["tx", "balance", "stock", "reports", "tasks"],
+  accountant: ["tx", "balance", "reports"],
+  storekeeper: ["stock", "tasks"],
   supervisor: ["reports", "tasks"]
 };
 
@@ -38,29 +40,66 @@ const ROLE_LABELS = {
   supervisor: "مشرف"
 };
 
+const PERM_OPTIONS = [
+  { key: "tx", label: "المعاملات (إضافة وعرض)" },
+  { key: "balance", label: "رصيد الخزينة" },
+  { key: "stock", label: "المخازن (حركات وأصناف)" },
+  { key: "reports", label: "التقارير العامة" },
+  { key: "tasks", label: "المهامات" }
+];
+
+function hasUserPerm(perm) {
+  return currentUserRole === "admin" || currentUserPerms.includes(perm);
+}
+
+function canUserModify() {
+  return currentUserRole === "admin" || currentUserCanDelete === true;
+}
+
+function getAllowedPages() {
+  const pages = [];
+  if (hasUserPerm("tx")) pages.push("add-tx", "list-tx");
+  if (hasUserPerm("balance")) pages.push("balance");
+  if (hasUserPerm("stock")) pages.push("add-stock", "stock-list", "items");
+  if (hasUserPerm("reports")) pages.push("reports");
+  if (hasUserPerm("tasks")) pages.push("tasks");
+  if (currentUserRole === "admin") pages.push("users");
+  return pages;
+}
+
 auth.onAuthStateChanged(async (user) => {
   if (user) {
     currentUserEmail = (user.email || "").toLowerCase();
     try {
       const userDoc = await db.collection("users").doc(currentUserEmail).get();
-      if (!userDoc.exists || !ROLE_PERMISSIONS[userDoc.data().role]) {
+      if (!userDoc.exists) {
         document.getElementById("loginErr").innerText = "حسابك غير مسجل في صلاحيات النظام. تواصل مع المدير.";
         await auth.signOut();
         return;
       }
-      currentUserRole = userDoc.data().role;
-      currentUserName = userDoc.data().name || currentUserEmail;
+      const data = userDoc.data();
+      currentUserRole = data.role || "supervisor";
+      currentUserPerms = Array.isArray(data.perms) ? data.perms : (ROLE_DEFAULT_PERMS[currentUserRole] || []);
+      currentUserCanDelete = currentUserRole === "admin" ? true : !!data.canDelete;
+      currentUserName = data.name || currentUserEmail;
+
+      const allowed = getAllowedPages();
+      if (allowed.length === 0) {
+        document.getElementById("loginErr").innerText = "لا توجد صفحات مفعلة لحسابك حالياً. تواصل مع المدير.";
+        await auth.signOut();
+        return;
+      }
 
       const infoBox = document.getElementById("userInfoBox");
       if (infoBox) {
-        infoBox.innerHTML = `<strong style="color:#4ade80;">${currentUserName}</strong><br><span>${ROLE_LABELS[currentUserRole]}</span>`;
+        infoBox.innerHTML = `<strong style="color:#4ade80;">${currentUserName}</strong><br><span>${ROLE_LABELS[currentUserRole] || currentUserRole}</span>`;
       }
 
       applyRoleUI();
       document.getElementById("loginScreen").style.display = "none";
       document.getElementById("appLayout").style.display = "flex";
       startListeners();
-      showPage(ROLE_PERMISSIONS[currentUserRole][0]);
+      showPage(allowed[0]);
     } catch (err) {
       document.getElementById("loginErr").innerText = "حصل خطأ في تحميل الصلاحيات: " + err.message;
       await auth.signOut();
@@ -69,6 +108,8 @@ auth.onAuthStateChanged(async (user) => {
     unsubs.forEach((u) => u());
     unsubs = [];
     currentUserRole = null;
+    currentUserPerms = [];
+    currentUserCanDelete = false;
     currentUserName = "";
     currentUserEmail = "";
     farmUsers = [];
@@ -78,24 +119,36 @@ auth.onAuthStateChanged(async (user) => {
 });
 
 function applyRoleUI() {
-  const allowed = ROLE_PERMISSIONS[currentUserRole] || [];
-  document.getElementById("group-tx").style.display = allowed.includes("add-tx") ? "block" : "none";
-  document.getElementById("group-stock").style.display = allowed.includes("add-stock") ? "block" : "none";
-  document.getElementById("group-reports").style.display = allowed.includes("reports") ? "block" : "none";
-  document.getElementById("group-tasks").style.display = allowed.includes("tasks") ? "block" : "none";
-  document.getElementById("group-users").style.display = allowed.includes("users") ? "block" : "none";
+  const showTx = hasUserPerm("tx");
+  const showBal = hasUserPerm("balance");
+  document.getElementById("group-tx").style.display = (showTx || showBal) ? "block" : "none";
+  document.querySelectorAll("#group-tx .menu-item").forEach((btn) => {
+    const oc = btn.getAttribute("onclick") || "";
+    if (oc.includes("'balance'")) btn.style.display = showBal ? "block" : "none";
+    else btn.style.display = showTx ? "block" : "none";
+  });
+
+  document.getElementById("group-stock").style.display = hasUserPerm("stock") ? "block" : "none";
+  document.getElementById("group-reports").style.display = hasUserPerm("reports") ? "block" : "none";
+  document.getElementById("group-tasks").style.display = hasUserPerm("tasks") ? "block" : "none";
+  document.getElementById("group-users").style.display = currentUserRole === "admin" ? "block" : "none";
 }
 
 function startListeners() {
   if (unsubs.length > 0 || !currentUserRole) return;
 
-  if (["admin", "accountant"].includes(currentUserRole)) {
+  if (hasUserPerm("tx") || hasUserPerm("balance")) {
     unsubs.push(
       db.collection("transactions").orderBy("createdAt").onSnapshot((snap) => {
         transactions = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
         if (currentPage === "list-tx") renderTxCards();
         if (["balance", "reports"].includes(currentPage)) showPage(currentPage);
-      }),
+      })
+    );
+  }
+
+  if (hasUserPerm("tx")) {
+    unsubs.push(
       db.collection("txTypes").orderBy("createdAt").onSnapshot((snap) => {
         customTypes = snap.docs.map((d) => d.data().name);
         if (currentPage === "add-tx") renderTxTypeOptions();
@@ -103,7 +156,7 @@ function startListeners() {
     );
   }
 
-  if (["admin", "storekeeper"].includes(currentUserRole)) {
+  if (hasUserPerm("stock")) {
     unsubs.push(
       db.collection("fertTypes").orderBy("createdAt").onSnapshot((snap) => {
         customFertTypes = snap.docs.map((d) => d.data().name);
@@ -128,7 +181,7 @@ function startListeners() {
     );
   }
 
-  if (["admin", "accountant", "supervisor"].includes(currentUserRole)) {
+  if (hasUserPerm("reports")) {
     unsubs.push(
       db.collection("farmReports").orderBy("createdAt").onSnapshot((snap) => {
         farmReports = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
@@ -137,7 +190,7 @@ function startListeners() {
     );
   }
 
-  if (["admin", "storekeeper", "supervisor"].includes(currentUserRole)) {
+  if (hasUserPerm("tasks")) {
     unsubs.push(
       db.collection("farmTasks").orderBy("createdAt").onSnapshot((snap) => {
         farmTasks = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
@@ -172,8 +225,9 @@ function logoutUser() {
 }
 
 function showPage(page, keepEdit) {
-  if (currentUserRole && !ROLE_PERMISSIONS[currentUserRole].includes(page)) {
-    page = ROLE_PERMISSIONS[currentUserRole][0];
+  const allowed = getAllowedPages();
+  if (currentUserRole && !allowed.includes(page)) {
+    page = allowed[0];
   }
   currentPage = page;
   document.querySelector(".sidebar").classList.remove("open");
@@ -363,10 +417,10 @@ function showPage(page, keepEdit) {
     transactions.forEach((tx) => { totalIn += tx.income; totalOut += tx.expense; });
     let pendingTasks = farmTasks.filter((t) => !t.done).length;
 
-    let canSeeFinance = ["admin", "accountant"].includes(currentUserRole);
-    let canSeeStock = ["admin", "storekeeper"].includes(currentUserRole);
-    let canSeeTasks = ["admin", "storekeeper", "supervisor"].includes(currentUserRole);
-    let canDeleteRep = ["admin", "accountant"].includes(currentUserRole);
+    let canSeeFinance = hasUserPerm("tx") || hasUserPerm("balance");
+    let canSeeStock = hasUserPerm("stock");
+    let canSeeTasks = hasUserPerm("tasks");
+    let canDel = canUserModify();
 
     let summaryCards = `
       ${canSeeFinance ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
@@ -397,7 +451,7 @@ function showPage(page, keepEdit) {
           ${r.details ? `<p style="color:#d4d4d8; margin-bottom:8px;">${r.details}</p>` : ""}
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
             <div>${filesHtml}</div>
-            ${canDeleteRep ? `<button onclick="deleteReport('${r.docId}')" style="background:#ef4444; color:white; border:none; padding:4px 10px; border-radius:5px; cursor:pointer;">حذف</button>` : ""}
+            ${canDel ? `<button onclick="deleteReport('${r.docId}')" style="background:#ef4444; color:white; border:none; padding:4px 10px; border-radius:5px; cursor:pointer;">حذف</button>` : ""}
           </div>
         </div>
       `;
@@ -487,6 +541,13 @@ function showPage(page, keepEdit) {
     renderTaskCards();
   } else if (page === "users") {
     title.innerText = "إدارة المستخدمين والصلاحيات";
+    const checksHtml = PERM_OPTIONS.map((p) => `
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:14px;">
+        <input type="checkbox" class="new-user-perm" value="${p.key}" style="width:auto;">
+        <span>${p.label}</span>
+      </label>
+    `).join("");
+
     body.innerHTML = `
       <h3 style="margin-bottom:12px;">إضافة مستخدم جديد</h3>
       <div class="form-group">
@@ -502,22 +563,43 @@ function showPage(page, keepEdit) {
         <input type="password" id="uPass" placeholder="••••••">
       </div>
       <div class="form-group">
-        <label>الصلاحية *</label>
-        <select id="uRole">
-          <option value="accountant">محاسب (المعاملات + التقارير)</option>
-          <option value="storekeeper">أمين مخزن / مهندس (المخازن + المهامات)</option>
-          <option value="supervisor">مشرف (المهامات + التقارير)</option>
+        <label>الدور الأساسي (قالب سريع)</label>
+        <select id="uRole" onchange="applyRolePresetToForm()">
+          <option value="accountant">محاسب</option>
+          <option value="storekeeper">أمين مخزن / مهندس</option>
+          <option value="supervisor">مشرف</option>
           <option value="admin">مدير عام (صلاحية كاملة)</option>
         </select>
+      </div>
+      <div class="form-group">
+        <label>الأقسام والصلاحيات المسموحة لهذا المستخدم:</label>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; background:#18181b; padding:12px; border-radius:8px; border:1px solid #3f3f46;">
+          ${checksHtml}
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:14px; color:#facc15;">
+            <input type="checkbox" id="uCanDelete" style="width:auto;">
+            <span>السماح بالتعديل والحذف</span>
+          </label>
+        </div>
       </div>
       <button class="btn-primary" onclick="saveFarmUser()">إضافة / حفظ المستخدم</button>
       <p id="uMsg" style="margin-top:12px; color:#4ade80;"></p>
 
-      <h3 style="margin-top:24px; margin-bottom:12px;">المستخدمون الحاليون</h3>
+      <h3 style="margin-top:24px; margin-bottom:12px;">المستخدمون الحاليون (عدل أي صلاحية بالضغط مباشرة)</h3>
       <div id="usersList"></div>
     `;
+    applyRolePresetToForm();
     renderUsersList();
   }
+}
+
+function applyRolePresetToForm() {
+  const role = document.getElementById("uRole")?.value || "accountant";
+  const defaults = ROLE_DEFAULT_PERMS[role] || [];
+  document.querySelectorAll(".new-user-perm").forEach((cb) => {
+    cb.checked = defaults.includes(cb.value);
+  });
+  const delCb = document.getElementById("uCanDelete");
+  if (delCb) delCb.checked = (role === "admin" || role === "accountant" || role === "storekeeper");
 }
 
 async function saveFarmUser() {
@@ -525,6 +607,8 @@ async function saveFarmUser() {
   const email = document.getElementById("uEmail").value.trim().toLowerCase();
   const pass = document.getElementById("uPass").value;
   const role = document.getElementById("uRole").value;
+  const perms = Array.from(document.querySelectorAll(".new-user-perm:checked")).map((cb) => cb.value);
+  const canDelete = role === "admin" ? true : !!document.getElementById("uCanDelete")?.checked;
   const msgEl = document.getElementById("uMsg");
   msgEl.style.color = "#4ade80";
   msgEl.innerText = "";
@@ -553,7 +637,7 @@ async function saveFarmUser() {
       await secApp.delete();
     }
 
-    await db.collection("users").doc(email).set({ name, role, updatedAt: Date.now() }, { merge: true });
+    await db.collection("users").doc(email).set({ name, role, perms, canDelete, updatedAt: Date.now() }, { merge: true });
     document.getElementById("uName").value = "";
     document.getElementById("uEmail").value = "";
     document.getElementById("uPass").value = "";
@@ -574,28 +658,66 @@ function renderUsersList() {
 
   container.innerHTML = farmUsers.map((u) => {
     const isSelf = u.email === currentUserEmail;
+    const isRowAdmin = u.role === "admin";
+    const userPerms = Array.isArray(u.perms) ? u.perms : (ROLE_DEFAULT_PERMS[u.role] || []);
+    const canDel = isRowAdmin ? true : !!u.canDelete;
+
+    const permBoxes = isRowAdmin
+      ? `<span style="color:#4ade80; font-size:13px;">صلاحية كاملة على جميع الأقسام</span>`
+      : PERM_OPTIONS.map((p) => `
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;">
+            <input type="checkbox" ${userPerms.includes(p.key) ? "checked" : ""} onchange="toggleUserPerm('${u.email}', '${p.key}', this.checked)" style="width:auto;">
+            <span>${p.label}</span>
+          </label>
+        `).join("") + `
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; color:#facc15;">
+            <input type="checkbox" ${canDel ? "checked" : ""} onchange="toggleUserDelete('${u.email}', this.checked)" style="width:auto;">
+            <span>تعديل وحذف</span>
+          </label>
+        `;
+
     return `
-      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-        <div>
-          <strong>${u.name || "-"}</strong> ${isSelf ? "<span style='color:#4ade80; font-size:12px;'>(أنت)</span>" : ""}
-          <div style="color:#a1a1aa; font-size:13px;">${u.email}</div>
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+          <div>
+            <strong>${u.name || "-"}</strong> ${isSelf ? "<span style='color:#4ade80; font-size:12px;'>(أنت)</span>" : ""}
+            <div style="color:#a1a1aa; font-size:13px;">${u.email}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <select onchange="updateUserRole('${u.email}', this.value)" style="padding:6px; background:#27272a; color:white; border:1px solid #3f3f46; border-radius:6px;">
+              <option value="admin" ${u.role === "admin" ? "selected" : ""}>مدير عام</option>
+              <option value="accountant" ${u.role === "accountant" ? "selected" : ""}>محاسب</option>
+              <option value="storekeeper" ${u.role === "storekeeper" ? "selected" : ""}>أمين مخزن</option>
+              <option value="supervisor" ${u.role === "supervisor" ? "selected" : ""}>مشرف</option>
+            </select>
+            ${!isSelf ? `<button onclick="deleteFarmUser('${u.email}')" style="background:#ef4444; color:white; border:none; padding:6px 10px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+          </div>
         </div>
-        <div style="display:flex; align-items:center; gap:8px;">
-          <select onchange="updateUserRole('${u.email}', this.value)" style="padding:6px; background:#27272a; color:white; border:1px solid #3f3f46; border-radius:6px;">
-            <option value="admin" ${u.role === "admin" ? "selected" : ""}>مدير عام</option>
-            <option value="accountant" ${u.role === "accountant" ? "selected" : ""}>محاسب</option>
-            <option value="storekeeper" ${u.role === "storekeeper" ? "selected" : ""}>أمين مخزن</option>
-            <option value="supervisor" ${u.role === "supervisor" ? "selected" : ""}>مشرف</option>
-          </select>
-          ${!isSelf ? `<button onclick="deleteFarmUser('${u.email}')" style="background:#ef4444; color:white; border:none; padding:6px 10px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; padding-top:10px; border-top:1px solid #27272a;">
+          ${permBoxes}
         </div>
       </div>
     `;
   }).join("");
 }
 
+function toggleUserPerm(email, permKey, isChecked) {
+  const u = farmUsers.find((x) => x.email === email);
+  if (!u) return;
+  let perms = Array.isArray(u.perms) ? [...u.perms] : [...(ROLE_DEFAULT_PERMS[u.role] || [])];
+  if (isChecked && !perms.includes(permKey)) perms.push(permKey);
+  if (!isChecked) perms = perms.filter((p) => p !== permKey);
+  db.collection("users").doc(email).update({ perms, updatedAt: Date.now() });
+}
+
+function toggleUserDelete(email, isChecked) {
+  db.collection("users").doc(email).update({ canDelete: !!isChecked, updatedAt: Date.now() });
+}
+
 function updateUserRole(email, newRole) {
-  db.collection("users").doc(email).update({ role: newRole, updatedAt: Date.now() });
+  const defaultPerms = ROLE_DEFAULT_PERMS[newRole] || [];
+  const canDelete = newRole === "admin" || newRole === "accountant" || newRole === "storekeeper";
+  db.collection("users").doc(email).update({ role: newRole, perms: defaultPerms, canDelete, updatedAt: Date.now() });
 }
 
 function deleteFarmUser(email) {
@@ -679,6 +801,8 @@ function renderStockView() {
     return;
   }
 
+  let canDel = canUserModify();
+
   let html = list.map((m) => {
     let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
     let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
@@ -707,9 +831,9 @@ function renderStockView() {
           <div>${filesHtml}</div>
         </div>
         <div id="menu-st-${m.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
-          <button onclick="editMove('${m.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
+          ${canDel ? `<button onclick="editMove('${m.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>` : ""}
           <button onclick="duplicateMove('${m.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
-          <button onclick="deleteMove('${m.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>
+          ${canDel ? `<button onclick="deleteMove('${m.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
         </div>
       </div>
     `;
@@ -744,7 +868,7 @@ function renderTaskCards() {
     return;
   }
 
-  let canDeleteTask = ["admin", "storekeeper"].includes(currentUserRole);
+  let canDel = canUserModify();
 
   let html = list.map((t) => {
     let pColor = t.priority === "عاجل" ? "#ef4444" : (t.priority === "متوسط" ? "#eab308" : "#22c55e");
@@ -776,7 +900,7 @@ function renderTaskCards() {
         <div id="menu-task-${t.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
           <button onclick="editFarmTask('${t.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
           <button onclick="duplicateFarmTask('${t.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
-          ${canDeleteTask ? `<button onclick="deleteFarmTask('${t.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+          ${canDel ? `<button onclick="deleteFarmTask('${t.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
         </div>
       </div>
     `;
@@ -822,6 +946,8 @@ function renderItemCards() {
     return;
   }
 
+  let canDel = canUserModify();
+
   let html = list.map((item) => {
     let bal = getItemBalance(item.name);
     let sub = [item.unit, item.cat].filter(Boolean).join("، ");
@@ -834,13 +960,14 @@ function renderItemCards() {
           </div>
           <div style="display:flex; align-items:center; gap:12px;">
             <strong style="color:${bal > 0 ? '#4ade80' : '#f87171'}; font-size:16px;">الرصيد: ${bal}</strong>
-            <button onclick="toggleBox('menu-item-${item.docId}')" style="background:transparent; color:#a1a1aa; border:none; font-size:18px; cursor:pointer;">•••</button>
+            ${canDel ? `<button onclick="toggleBox('menu-item-${item.docId}')" style="background:transparent; color:#a1a1aa; border:none; font-size:18px; cursor:pointer;">•••</button>` : ""}
           </div>
         </div>
+        ${canDel ? `
         <div id="menu-item-${item.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
           <button onclick="editItem('${item.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
           <button onclick="deleteItem('${item.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>
-        </div>
+        </div>` : ""}
       </div>
     `;
   }).join("");
@@ -872,6 +999,8 @@ function renderTxCards() {
     return;
   }
 
+  let canDel = canUserModify();
+
   let html = list.map((tx) => {
     let isIncome = tx.income > 0;
     let amount = isIncome ? tx.income : tx.expense;
@@ -896,9 +1025,9 @@ function renderTxCards() {
           <div>${filesHtml}</div>
         </div>
         <div id="menu-tx-${tx.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
-          <button onclick="editTx('${tx.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
+          ${canDel ? `<button onclick="editTx('${tx.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>` : ""}
           <button onclick="duplicateTx('${tx.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
-          <button onclick="deleteTx('${tx.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>
+          ${canDel ? `<button onclick="deleteTx('${tx.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
         </div>
       </div>
     `;
