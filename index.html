@@ -9,67 +9,76 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-    <div id="loginScreen" style="display:flex; justify-content:center; align-items:center; min-height:100vh; padding:20px;">
-  <div class="card" style="width:100%; max-width:380px;">
-    <h2 style="color:#4ade80; margin-bottom:20px; text-align:center;">🌱 تسجيل دخول المزرعة</h2>
-    <div class="form-group">
-      <label>البريد الإلكتروني</label>
-      <input type="email" id="loginEmail" placeholder="example@gmail.com">
+  <div id="loginScreen" style="display:flex; justify-content:center; align-items:center; min-height:100vh; padding:20px;">
+    <div class="card" style="width:100%; max-width:380px;">
+      <h2 style="color:#4ade80; margin-bottom:20px; text-align:center;">🌱 تسجيل دخول المزرعة</h2>
+      <div class="form-group">
+        <label>البريد الإلكتروني</label>
+        <input type="email" id="loginEmail" placeholder="example@gmail.com">
+      </div>
+      <div class="form-group">
+        <label>كلمة المرور</label>
+        <input type="password" id="loginPass" placeholder="••••••••">
+      </div>
+      <button class="btn-primary" style="width:100%;" onclick="loginUser()">دخول</button>
+      <p id="loginErr" style="color:#f87171; margin-top:12px; text-align:center;"></p>
     </div>
-    <div class="form-group">
-      <label>كلمة المرور</label>
-      <input type="password" id="loginPass" placeholder="••••••••">
-    </div>
-    <button class="btn-primary" style="width:100%;" onclick="loginUser()">دخول</button>
-    <p id="loginErr" style="color:#f87171; margin-top:12px; text-align:center;"></p>
   </div>
-</div>
+
   <div class="layout" id="appLayout" style="display:none;">
     <!-- القائمة الجانبية -->
     <aside class="sidebar">
       <div class="brand">🌱 إدارة المزرعة</div>
+      <div id="userInfoBox" style="font-size:13px; color:#a1a1aa; margin-bottom:14px; padding:8px; background:#18181b; border-radius:8px; text-align:center;"></div>
 
-      <div class="menu-group">
+      <div class="menu-group" id="group-tx">
         <div class="menu-title">معاملات</div>
         <button class="menu-item active" onclick="showPage('add-tx')">إضافة معاملة</button>
         <button class="menu-item" onclick="showPage('list-tx')">بيان معاملات - للمحاسب</button>
         <button class="menu-item" onclick="showPage('balance')">رصيد</button>
       </div>
 
-      <div class="menu-group">
+      <div class="menu-group" id="group-stock">
         <div class="menu-title">مخازن</div>
         <button class="menu-item" onclick="showPage('add-stock')">إضافة حركة</button>
         <button class="menu-item" onclick="showPage('stock-list')">بيان حركات مجمع</button>
         <button class="menu-item" onclick="showPage('items')">بيان جميع الأصناف</button>
       </div>
 
-      <div class="menu-group">
+      <div class="menu-group" id="group-reports">
         <div class="menu-title">تقارير</div>
         <button class="menu-item" onclick="showPage('reports')">تقارير عامة</button>
       </div>
 
-      <div class="menu-group">
+      <div class="menu-group" id="group-tasks">
         <div class="menu-title">المهامات</div>
         <button class="menu-item" onclick="showPage('tasks')">مهام تحت التنفيذ</button>
       </div>
-    <button class="menu-item" onclick="logoutUser()" style="color:#f87171; margin-top:16px;">🚪 تسجيل خروج</button>
+
+      <div class="menu-group" id="group-users" style="display:none;">
+        <div class="menu-title">الإدارة</div>
+        <button class="menu-item" onclick="showPage('users')">إدارة المستخدمين</button>
+      </div>
+
+      <button class="menu-item" onclick="logoutUser()" style="color:#f87171; margin-top:16px;">🚪 تسجيل خروج</button>
     </aside>
 
     <!-- مساحة الشغل الرئيسية -->
     <main class="content">
-        <div class="mobile-bar">
-  <button class="menu-toggle" onclick="toggleSidebar()">☰</button>
-  <span>🌱 إدارة المزرعة</span>
-</div>
+      <div class="mobile-bar">
+        <button class="menu-toggle" onclick="toggleSidebar()">☰</button>
+        <span>🌱 إدارة المزرعة</span>
+      </div>
       <h1 id="pageTitle">إضافة معاملة</h1>
       <div id="pageBody" class="card">
-        هنا هنحط فورم إضافة المعاملة في الخطوة الجاية...
+        جاري التحميل...
       </div>
     </main>
   </div>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

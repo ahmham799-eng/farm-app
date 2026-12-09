@@ -13,69 +13,148 @@ const db = firebase.firestore();
 const auth = firebase.auth();
 
 let transactions = [], customTypes = [], customFertTypes = [], customActiveTypes = [];
-let stockItems = [], stockMoves = [], farmReports = [], farmTasks = [];
+let stockItems = [], stockMoves = [], farmReports = [], farmTasks = [], farmUsers = [];
 let currentPage = "add-tx";
 let sortNewestFirst = true;
 let stockDetailedView = false;
 let editingTxId = null, editingMoveId = null, editingItemId = null, editingTaskId = null;
 let unsubs = [];
 
-auth.onAuthStateChanged((user) => {
+let currentUserRole = null;
+let currentUserName = "";
+let currentUserEmail = "";
+
+const ROLE_PERMISSIONS = {
+  admin: ["add-tx", "list-tx", "balance", "add-stock", "stock-list", "items", "reports", "tasks", "users"],
+  accountant: ["add-tx", "list-tx", "balance", "reports"],
+  storekeeper: ["add-stock", "stock-list", "items", "tasks"],
+  supervisor: ["reports", "tasks"]
+};
+
+const ROLE_LABELS = {
+  admin: "مدير عام",
+  accountant: "محاسب",
+  storekeeper: "أمين مخزن",
+  supervisor: "مشرف"
+};
+
+auth.onAuthStateChanged(async (user) => {
   if (user) {
-    document.getElementById("loginScreen").style.display = "none";
-    document.getElementById("appLayout").style.display = "flex";
-    startListeners();
-    showPage("add-tx");
+    currentUserEmail = (user.email || "").toLowerCase();
+    try {
+      const userDoc = await db.collection("users").doc(currentUserEmail).get();
+      if (!userDoc.exists || !ROLE_PERMISSIONS[userDoc.data().role]) {
+        document.getElementById("loginErr").innerText = "حسابك غير مسجل في صلاحيات النظام. تواصل مع المدير.";
+        await auth.signOut();
+        return;
+      }
+      currentUserRole = userDoc.data().role;
+      currentUserName = userDoc.data().name || currentUserEmail;
+
+      const infoBox = document.getElementById("userInfoBox");
+      if (infoBox) {
+        infoBox.innerHTML = `<strong style="color:#4ade80;">${currentUserName}</strong><br><span>${ROLE_LABELS[currentUserRole]}</span>`;
+      }
+
+      applyRoleUI();
+      document.getElementById("loginScreen").style.display = "none";
+      document.getElementById("appLayout").style.display = "flex";
+      startListeners();
+      showPage(ROLE_PERMISSIONS[currentUserRole][0]);
+    } catch (err) {
+      document.getElementById("loginErr").innerText = "حصل خطأ في تحميل الصلاحيات: " + err.message;
+      await auth.signOut();
+    }
   } else {
     unsubs.forEach((u) => u());
     unsubs = [];
+    currentUserRole = null;
+    currentUserName = "";
+    currentUserEmail = "";
+    farmUsers = [];
     document.getElementById("loginScreen").style.display = "flex";
     document.getElementById("appLayout").style.display = "none";
   }
 });
 
+function applyRoleUI() {
+  const allowed = ROLE_PERMISSIONS[currentUserRole] || [];
+  document.getElementById("group-tx").style.display = allowed.includes("add-tx") ? "block" : "none";
+  document.getElementById("group-stock").style.display = allowed.includes("add-stock") ? "block" : "none";
+  document.getElementById("group-reports").style.display = allowed.includes("reports") ? "block" : "none";
+  document.getElementById("group-tasks").style.display = allowed.includes("tasks") ? "block" : "none";
+  document.getElementById("group-users").style.display = allowed.includes("users") ? "block" : "none";
+}
+
 function startListeners() {
-  if (unsubs.length > 0) return;
-  unsubs.push(
-    db.collection("transactions").orderBy("createdAt").onSnapshot((snap) => {
-      transactions = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
-      if (currentPage === "list-tx") renderTxCards();
-      if (["balance", "reports"].includes(currentPage)) showPage(currentPage);
-    }),
-    db.collection("txTypes").orderBy("createdAt").onSnapshot((snap) => {
-      customTypes = snap.docs.map((d) => d.data().name);
-      if (currentPage === "add-tx") renderTxTypeOptions();
-    }),
-    db.collection("fertTypes").orderBy("createdAt").onSnapshot((snap) => {
-      customFertTypes = snap.docs.map((d) => d.data().name);
-      if (currentPage === "add-stock") renderStockDropdowns();
-    }),
-    db.collection("activeTypes").orderBy("createdAt").onSnapshot((snap) => {
-      customActiveTypes = snap.docs.map((d) => d.data().name);
-      if (currentPage === "add-stock") renderStockDropdowns();
-    }),
-    db.collection("stockItems").orderBy("createdAt").onSnapshot((snap) => {
-      stockItems = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
-      if (currentPage === "items") renderItemCards();
-      if (currentPage === "reports") showPage(currentPage);
-      if (currentPage === "add-stock") renderStockDropdowns();
-      if (currentPage === "stock-list") renderStockView();
-    }),
-    db.collection("stockMoves").orderBy("createdAt").onSnapshot((snap) => {
-      stockMoves = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
-      if (currentPage === "stock-list") renderStockView();
-      if (currentPage === "items") renderItemCards();
-    }),
-    db.collection("farmReports").orderBy("createdAt").onSnapshot((snap) => {
-      farmReports = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
-      if (currentPage === "reports") showPage(currentPage);
-    }),
-    db.collection("farmTasks").orderBy("createdAt").onSnapshot((snap) => {
-      farmTasks = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
-      if (currentPage === "tasks") renderTaskCards();
-      if (currentPage === "reports") showPage(currentPage);
-    })
-  );
+  if (unsubs.length > 0 || !currentUserRole) return;
+
+  if (["admin", "accountant"].includes(currentUserRole)) {
+    unsubs.push(
+      db.collection("transactions").orderBy("createdAt").onSnapshot((snap) => {
+        transactions = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "list-tx") renderTxCards();
+        if (["balance", "reports"].includes(currentPage)) showPage(currentPage);
+      }),
+      db.collection("txTypes").orderBy("createdAt").onSnapshot((snap) => {
+        customTypes = snap.docs.map((d) => d.data().name);
+        if (currentPage === "add-tx") renderTxTypeOptions();
+      })
+    );
+  }
+
+  if (["admin", "storekeeper"].includes(currentUserRole)) {
+    unsubs.push(
+      db.collection("fertTypes").orderBy("createdAt").onSnapshot((snap) => {
+        customFertTypes = snap.docs.map((d) => d.data().name);
+        if (currentPage === "add-stock") renderStockDropdowns();
+      }),
+      db.collection("activeTypes").orderBy("createdAt").onSnapshot((snap) => {
+        customActiveTypes = snap.docs.map((d) => d.data().name);
+        if (currentPage === "add-stock") renderStockDropdowns();
+      }),
+      db.collection("stockItems").orderBy("createdAt").onSnapshot((snap) => {
+        stockItems = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "items") renderItemCards();
+        if (currentPage === "reports") showPage(currentPage);
+        if (currentPage === "add-stock") renderStockDropdowns();
+        if (currentPage === "stock-list") renderStockView();
+      }),
+      db.collection("stockMoves").orderBy("createdAt").onSnapshot((snap) => {
+        stockMoves = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "stock-list") renderStockView();
+        if (currentPage === "items") renderItemCards();
+      })
+    );
+  }
+
+  if (["admin", "accountant", "supervisor"].includes(currentUserRole)) {
+    unsubs.push(
+      db.collection("farmReports").orderBy("createdAt").onSnapshot((snap) => {
+        farmReports = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "reports") showPage(currentPage);
+      })
+    );
+  }
+
+  if (["admin", "storekeeper", "supervisor"].includes(currentUserRole)) {
+    unsubs.push(
+      db.collection("farmTasks").orderBy("createdAt").onSnapshot((snap) => {
+        farmTasks = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "tasks") renderTaskCards();
+        if (currentPage === "reports") showPage(currentPage);
+      })
+    );
+  }
+
+  if (currentUserRole === "admin") {
+    unsubs.push(
+      db.collection("users").onSnapshot((snap) => {
+        farmUsers = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
+        if (currentPage === "users") renderUsersList();
+      })
+    );
+  }
 }
 
 function loginUser() {
@@ -83,15 +162,19 @@ function loginUser() {
   let pass = document.getElementById("loginPass").value;
   let errEl = document.getElementById("loginErr");
   errEl.innerText = "";
-auth.signInWithEmailAndPassword(email, pass).catch((err) => {
-  errEl.innerText = err.message;
-});}
+  auth.signInWithEmailAndPassword(email, pass).catch((err) => {
+    errEl.innerText = err.message;
+  });
+}
 
 function logoutUser() {
   auth.signOut();
 }
 
 function showPage(page, keepEdit) {
+  if (currentUserRole && !ROLE_PERMISSIONS[currentUserRole].includes(page)) {
+    page = ROLE_PERMISSIONS[currentUserRole][0];
+  }
   currentPage = page;
   document.querySelector(".sidebar").classList.remove("open");
   if (!keepEdit) {
@@ -101,7 +184,8 @@ function showPage(page, keepEdit) {
     editingTaskId = null;
   }
   document.querySelectorAll(".menu-item").forEach(function (btn) {
-    btn.classList.toggle("active", btn.getAttribute("onclick").includes("'" + page + "'"));
+    const onclickAttr = btn.getAttribute("onclick") || "";
+    btn.classList.toggle("active", onclickAttr.includes("'" + page + "'"));
   });
 
   let title = document.getElementById("pageTitle");
@@ -279,6 +363,26 @@ function showPage(page, keepEdit) {
     transactions.forEach((tx) => { totalIn += tx.income; totalOut += tx.expense; });
     let pendingTasks = farmTasks.filter((t) => !t.done).length;
 
+    let canSeeFinance = ["admin", "accountant"].includes(currentUserRole);
+    let canSeeStock = ["admin", "storekeeper"].includes(currentUserRole);
+    let canSeeTasks = ["admin", "storekeeper", "supervisor"].includes(currentUserRole);
+    let canDeleteRep = ["admin", "accountant"].includes(currentUserRole);
+
+    let summaryCards = `
+      ${canSeeFinance ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
+        <div style="color:#a1a1aa; font-size:13px;">صافي الخزينة</div>
+        <strong style="font-size:20px; color:#4ade80;">${(totalIn - totalOut).toLocaleString()}</strong>
+      </div>` : ""}
+      ${canSeeStock ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
+        <div style="color:#a1a1aa; font-size:13px;">أصناف المخزن</div>
+        <strong style="font-size:20px; color:#60a5fa;">${stockItems.length}</strong>
+      </div>` : ""}
+      ${canSeeTasks ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
+        <div style="color:#a1a1aa; font-size:13px;">مهام قيد التنفيذ</div>
+        <strong style="font-size:20px; color:#facc15;">${pendingTasks}</strong>
+      </div>` : ""}
+    `;
+
     let repHtml = farmReports.slice().reverse().map((r) => {
       let filesHtml = (r.attachments || []).map((f, idx) =>
         f.data ? `<button onclick="viewAttachment('${f.data}')" style="background:#3b82f6; color:white; border:none; padding:4px 10px; border-radius:5px; font-size:12px; cursor:pointer; margin-left:4px;">📎 عرض الملف ${idx + 1}</button>` : `<span style="font-size:12px; color:#a1a1aa;">📄 ${f.name}</span>`
@@ -293,26 +397,15 @@ function showPage(page, keepEdit) {
           ${r.details ? `<p style="color:#d4d4d8; margin-bottom:8px;">${r.details}</p>` : ""}
           <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
             <div>${filesHtml}</div>
-            <button onclick="deleteReport('${r.docId}')" style="background:#ef4444; color:white; border:none; padding:4px 10px; border-radius:5px; cursor:pointer;">حذف</button>
+            ${canDeleteRep ? `<button onclick="deleteReport('${r.docId}')" style="background:#ef4444; color:white; border:none; padding:4px 10px; border-radius:5px; cursor:pointer;">حذف</button>` : ""}
           </div>
         </div>
       `;
     }).join("");
 
     body.innerHTML = `
-      <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-bottom:24px; text-align:center;">
-        <div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
-          <div style="color:#a1a1aa; font-size:13px;">صافي الخزينة</div>
-          <strong style="font-size:20px; color:#4ade80;">${(totalIn - totalOut).toLocaleString()}</strong>
-        </div>
-        <div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
-          <div style="color:#a1a1aa; font-size:13px;">أصناف المخزن</div>
-          <strong style="font-size:20px; color:#60a5fa;">${stockItems.length}</strong>
-        </div>
-        <div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
-          <div style="color:#a1a1aa; font-size:13px;">مهام قيد التنفيذ</div>
-          <strong style="font-size:20px; color:#facc15;">${pendingTasks}</strong>
-        </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:12px; margin-bottom:24px; text-align:center;">
+        ${summaryCards}
       </div>
 
       <h3 style="margin-bottom:12px;">إضافة تقرير أو ملف</h3>
@@ -392,6 +485,122 @@ function showPage(page, keepEdit) {
       <div id="taskCards"></div>
     `;
     renderTaskCards();
+  } else if (page === "users") {
+    title.innerText = "إدارة المستخدمين والصلاحيات";
+    body.innerHTML = `
+      <h3 style="margin-bottom:12px;">إضافة مستخدم جديد</h3>
+      <div class="form-group">
+        <label>الاسم *</label>
+        <input type="text" id="uName" placeholder="مثال: أحمد (محاسب)">
+      </div>
+      <div class="form-group">
+        <label>البريد الإلكتروني *</label>
+        <input type="email" id="uEmail" placeholder="example@gmail.com">
+      </div>
+      <div class="form-group">
+        <label>كلمة المرور (6 أحرف على الأقل للمستخدم الجديد)</label>
+        <input type="password" id="uPass" placeholder="••••••">
+      </div>
+      <div class="form-group">
+        <label>الصلاحية *</label>
+        <select id="uRole">
+          <option value="accountant">محاسب (المعاملات + التقارير)</option>
+          <option value="storekeeper">أمين مخزن / مهندس (المخازن + المهامات)</option>
+          <option value="supervisor">مشرف (المهامات + التقارير)</option>
+          <option value="admin">مدير عام (صلاحية كاملة)</option>
+        </select>
+      </div>
+      <button class="btn-primary" onclick="saveFarmUser()">إضافة / حفظ المستخدم</button>
+      <p id="uMsg" style="margin-top:12px; color:#4ade80;"></p>
+
+      <h3 style="margin-top:24px; margin-bottom:12px;">المستخدمون الحاليون</h3>
+      <div id="usersList"></div>
+    `;
+    renderUsersList();
+  }
+}
+
+async function saveFarmUser() {
+  const name = document.getElementById("uName").value.trim();
+  const email = document.getElementById("uEmail").value.trim().toLowerCase();
+  const pass = document.getElementById("uPass").value;
+  const role = document.getElementById("uRole").value;
+  const msgEl = document.getElementById("uMsg");
+  msgEl.style.color = "#4ade80";
+  msgEl.innerText = "";
+
+  if (!name || !email) {
+    alert("من فضلك اكتب الاسم والبريد الإلكتروني.");
+    return;
+  }
+
+  try {
+    if (pass) {
+      if (pass.length < 6) {
+        alert("كلمة المرور لازم تكون 6 أحرف على الأقل.");
+        return;
+      }
+      const secApp = firebase.initializeApp(firebaseConfig, "SecondaryUserCreate_" + Date.now());
+      try {
+        await secApp.auth().createUserWithEmailAndPassword(email, pass);
+        await secApp.auth().signOut();
+      } catch (authErr) {
+        if (authErr.code !== "auth/email-already-in-use") {
+          await secApp.delete();
+          throw authErr;
+        }
+      }
+      await secApp.delete();
+    }
+
+    await db.collection("users").doc(email).set({ name, role, updatedAt: Date.now() }, { merge: true });
+    document.getElementById("uName").value = "";
+    document.getElementById("uEmail").value = "";
+    document.getElementById("uPass").value = "";
+    msgEl.innerText = "تم حفظ المستخدم وصلاحياته بنجاح! ✅";
+  } catch (err) {
+    msgEl.style.color = "#f87171";
+    msgEl.innerText = "خطأ: " + err.message;
+  }
+}
+
+function renderUsersList() {
+  const container = document.getElementById("usersList");
+  if (!container) return;
+  if (farmUsers.length === 0) {
+    container.innerHTML = "<p style='color:#a1a1aa;'>لا يوجد مستخدمون مسجلون.</p>";
+    return;
+  }
+
+  container.innerHTML = farmUsers.map((u) => {
+    const isSelf = u.email === currentUserEmail;
+    return `
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <strong>${u.name || "-"}</strong> ${isSelf ? "<span style='color:#4ade80; font-size:12px;'>(أنت)</span>" : ""}
+          <div style="color:#a1a1aa; font-size:13px;">${u.email}</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <select onchange="updateUserRole('${u.email}', this.value)" style="padding:6px; background:#27272a; color:white; border:1px solid #3f3f46; border-radius:6px;">
+            <option value="admin" ${u.role === "admin" ? "selected" : ""}>مدير عام</option>
+            <option value="accountant" ${u.role === "accountant" ? "selected" : ""}>محاسب</option>
+            <option value="storekeeper" ${u.role === "storekeeper" ? "selected" : ""}>أمين مخزن</option>
+            <option value="supervisor" ${u.role === "supervisor" ? "selected" : ""}>مشرف</option>
+          </select>
+          ${!isSelf ? `<button onclick="deleteFarmUser('${u.email}')" style="background:#ef4444; color:white; border:none; padding:6px 10px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function updateUserRole(email, newRole) {
+  db.collection("users").doc(email).update({ role: newRole, updatedAt: Date.now() });
+}
+
+function deleteFarmUser(email) {
+  if (confirm("هل تريد إزالة صلاحية " + email + " من النظام؟")) {
+    db.collection("users").doc(email).delete();
   }
 }
 
@@ -419,7 +628,6 @@ function renderStockView() {
   );
 
   if (!stockDetailedView) {
-    // جدول مجمع زي زوهو
     let map = {};
     stockItems.forEach((i) => {
       if (!itemF || i.name === itemF) {
@@ -465,7 +673,6 @@ function renderStockView() {
     return;
   }
 
-  // العرض التفصيلي حركة بحركة
   let list = filteredMoves.slice().reverse();
   if (list.length === 0) {
     container.innerHTML = "<p style='color:#a1a1aa;'>مفيش حركات مطابقة.</p>";
@@ -537,6 +744,8 @@ function renderTaskCards() {
     return;
   }
 
+  let canDeleteTask = ["admin", "storekeeper"].includes(currentUserRole);
+
   let html = list.map((t) => {
     let pColor = t.priority === "عاجل" ? "#ef4444" : (t.priority === "متوسط" ? "#eab308" : "#22c55e");
     let filesHtml = (t.attachments || []).map((f, idx) =>
@@ -567,7 +776,7 @@ function renderTaskCards() {
         <div id="menu-task-${t.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
           <button onclick="editFarmTask('${t.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
           <button onclick="duplicateFarmTask('${t.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
-          <button onclick="deleteFarmTask('${t.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>
+          ${canDeleteTask ? `<button onclick="deleteFarmTask('${t.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
         </div>
       </div>
     `;
@@ -997,6 +1206,7 @@ function toggleFarmTask(docId, currentDone) {
 function deleteFarmTask(docId) {
   db.collection("farmTasks").doc(docId).delete();
 }
+
 function toggleSidebar() {
   document.querySelector(".sidebar").classList.toggle("open");
 }
