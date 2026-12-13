@@ -1,4 +1,3 @@
-// ===== إعدادات Firebase =====
 const firebaseConfig = {
   apiKey: "AIzaSyC9fHLtlyVq-LYiqgRAw-3SRtE7Zi8_nVo",
   authDomain: "farm-app-51f52.firebaseapp.com",
@@ -9,143 +8,52 @@ const firebaseConfig = {
   measurementId: "G-9BJV5BQD92"
 };
 
-if (!firebase.apps.length) {
-  firebase.initializeApp(firebaseConfig);
-}
-const auth = firebase.auth();
+firebase.initializeApp(firebaseConfig);
 const db = firebase.firestore();
+const auth = firebase.auth();
 
-// ===== إعدادات Cloudinary المجانية =====
-const CLOUDINARY_CLOUD = "dcfhuxxy";
-const CLOUDINARY_PRESET = "farm_app";
-
-// ===== المتغيرات العامة =====
-let currentUser = null;
-let currentUserProfile = null;
+let transactions = [], customTypes = [], customFertTypes = [], customActiveTypes = [];
+let stockItems = [], stockMoves = [], farmReports = [], farmTasks = [], farmUsers = [];
 let currentPage = "add-tx";
+let sortNewestFirst = true;
+let stockDetailedView = false;
+let editingTxId = null, editingMoveId = null, editingItemId = null, editingTaskId = null;
+let unsubs = [];
 
-let transactions = [];
-let txTypes = ["مبيعات", "مشتريات", "مصروفات", "رواتب", "صيانة"];
-let fertTypes = [];
-let activeTypes = [];
-let stockItems = [];
-let stockMoves = [];
-let farmReports = [];
-let farmTasks = [];
-let allUsers = [];
-let unsubscribers = [];
+let currentUserRole = null;
+let currentUserPerms = [];
+let currentUserCanDelete = false;
+let currentUserName = "";
+let currentUserEmail = "";
 
-// ===== الوضع الداكن والفاتح =====
-function applySavedTheme() {
-  const saved = localStorage.getItem("farmTheme") || "dark";
-  const btn = document.getElementById("themeToggleBtn");
-  if (saved === "light") {
-    document.body.classList.add("light-mode");
-    if (btn) btn.innerText = "🌙 الوضع الداكن";
-  } else {
-    document.body.classList.remove("light-mode");
-    if (btn) btn.innerText = "☀️ الوضع النهاري";
-  }
-}
+const ROLE_DEFAULT_PERMS = {
+  admin: ["tx", "balance", "stock", "reports", "tasks"],
+  accountant: ["tx", "balance", "reports"],
+  storekeeper: ["stock", "tasks"],
+  supervisor: ["reports", "tasks"]
+};
 
-function toggleTheme() {
-  const isLight = document.body.classList.toggle("light-mode");
-  localStorage.setItem("farmTheme", isLight ? "light" : "dark");
-  const btn = document.getElementById("themeToggleBtn");
-  if (btn) btn.innerText = isLight ? "🌙 الوضع الداكن" : "☀️ الوضع النهاري";
-}
+const ROLE_LABELS = {
+  admin: "مدير عام",
+  accountant: "محاسب",
+  storekeeper: "أمين مخزن",
+  supervisor: "مشرف"
+};
 
-// ===== قائمة الموبايل =====
-function toggleSidebar() {
-  const sb = document.querySelector(".sidebar");
-  if (sb) sb.classList.toggle("open");
-}
-
-// ===== تسجيل الدخول والخروج =====
-function loginUser() {
-  const email = (document.getElementById("loginEmail")?.value || "").trim().toLowerCase();
-  const pass = document.getElementById("loginPass")?.value || "";
-  const errEl = document.getElementById("loginErr");
-  if (errEl) errEl.innerText = "";
-
-  if (!email || !pass) {
-    if (errEl) errEl.innerText = "من فضلك أدخل البريد الإلكتروني وكلمة المرور";
-    return;
-  }
-
-  auth.signInWithEmailAndPassword(email, pass).catch((err) => {
-    let msg = "تعذر تسجيل الدخول: " + err.message;
-    if (err.code === "auth/wrong-password" || err.code === "auth/invalid-credential") {
-      msg = "البريد الإلكتروني أو كلمة المرور غير صحيحة";
-    } else if (err.code === "auth/user-not-found") {
-      msg = "هذا الحساب غير مسجل";
-    } else if (err.code === "auth/too-many-requests") {
-      msg = "محاولات كثيرة خاطئة، حاول بعد قليل";
-    }
-    if (errEl) errEl.innerText = msg;
-  });
-}
-
-function logoutUser() {
-  unsubscribers.forEach((u) => typeof u === "function" && u());
-  unsubscribers = [];
-  auth.signOut();
-}
-
-auth.onAuthStateChanged(async (user) => {
-  applySavedTheme();
-  const loginScreen = document.getElementById("loginScreen");
-  const appLayout = document.getElementById("appLayout");
-
-  if (!user) {
-    currentUser = null;
-    currentUserProfile = null;
-    if (loginScreen) loginScreen.style.display = "flex";
-    if (appLayout) appLayout.style.display = "none";
-    return;
-  }
-
-  currentUser = user;
-  const email = (user.email || "").toLowerCase();
-  try {
-    const doc = await db.collection("users").doc(email).get();
-    if (!doc.exists) {
-      const errEl = document.getElementById("loginErr");
-      if (errEl) errEl.innerText = "حسابك غير مضاف في صلاحيات المزرعة. تواصل مع الإدارة.";
-      await auth.signOut();
-      return;
-    }
-    currentUserProfile = { email, ...doc.data() };
-    if (loginScreen) loginScreen.style.display = "none";
-    if (appLayout) appLayout.style.display = "flex";
-
-    applyRoleUI();
-    startListeners();
-
-    const allowed = getAllowedPages();
-    showPage(allowed[0] || "add-tx");
-  } catch (err) {
-    const errEl = document.getElementById("loginErr");
-    if (errEl) errEl.innerText = "خطأ في تحميل الصلاحيات: " + err.message;
-  }
-});
-
-// ===== الصلاحيات والأدوار =====
-function isAdmin() {
-  return currentUserProfile && currentUserProfile.role === "admin";
-}
+const PERM_OPTIONS = [
+  { key: "tx", label: "المعاملات (إضافة وعرض)" },
+  { key: "balance", label: "رصيد الخزينة" },
+  { key: "stock", label: "المخازن (حركات وأصناف)" },
+  { key: "reports", label: "التقارير العامة" },
+  { key: "tasks", label: "المهامات" }
+];
 
 function hasUserPerm(perm) {
-  if (!currentUserProfile) return false;
-  if (isAdmin()) return true;
-  const perms = Array.isArray(currentUserProfile.perms) ? currentUserProfile.perms : [];
-  return perms.includes(perm);
+  return currentUserRole === "admin" || currentUserPerms.includes(perm);
 }
 
 function canUserModify() {
-  if (!currentUserProfile) return false;
-  if (isAdmin()) return true;
-  return currentUserProfile.canDelete === true;
+  return currentUserRole === "admin" || currentUserCanDelete === true;
 }
 
 function getAllowedPages() {
@@ -155,1042 +63,1413 @@ function getAllowedPages() {
   if (hasUserPerm("stock")) pages.push("add-stock", "stock-list", "items");
   if (hasUserPerm("reports")) pages.push("reports");
   if (hasUserPerm("tasks")) pages.push("tasks");
-  if (isAdmin()) pages.push("users");
+  if (currentUserRole === "admin") pages.push("users");
   return pages;
 }
 
-function applyRoleUI() {
-  const infoBox = document.getElementById("userInfoBox");
-  if (infoBox && currentUserProfile) {
-    const roleLabel = isAdmin() ? "مدير النظام" : (currentUserProfile.role || "مستخدم");
-    infoBox.innerHTML = `
-      <div style="font-weight:bold; margin-bottom:2px;">👤 ${currentUserProfile.name || currentUserProfile.email}</div>
-      <div style="font-size:12px; color:#4ade80;">${roleLabel}</div>
-    `;
+auth.onAuthStateChanged(async (user) => {
+  if (user) {
+    currentUserEmail = (user.email || "").toLowerCase();
+    try {
+      const userDoc = await db.collection("users").doc(currentUserEmail).get();
+      if (!userDoc.exists) {
+        document.getElementById("loginErr").innerText = "حسابك غير مسجل في صلاحيات النظام. تواصل مع المدير.";
+        await auth.signOut();
+        return;
+      }
+      const data = userDoc.data();
+      currentUserRole = data.role || "supervisor";
+      currentUserPerms = Array.isArray(data.perms) ? data.perms : (ROLE_DEFAULT_PERMS[currentUserRole] || []);
+      currentUserCanDelete = currentUserRole === "admin" ? true : !!data.canDelete;
+      currentUserName = data.name || currentUserEmail;
+
+      const allowed = getAllowedPages();
+      if (allowed.length === 0) {
+        document.getElementById("loginErr").innerText = "لا توجد صفحات مفعلة لحسابك حالياً. تواصل مع المدير.";
+        await auth.signOut();
+        return;
+      }
+
+      const infoBox = document.getElementById("userInfoBox");
+      if (infoBox) {
+        infoBox.innerHTML = `<strong style="color:#4ade80;">${currentUserName}</strong><br><span>${ROLE_LABELS[currentUserRole] || currentUserRole}</span>`;
+      }
+
+      applyRoleUI();
+      document.getElementById("loginScreen").style.display = "none";
+      document.getElementById("appLayout").style.display = "flex";
+      startListeners();
+      showPage(allowed[0]);
+    } catch (err) {
+      document.getElementById("loginErr").innerText = "حصل خطأ في تحميل الصلاحيات: " + err.message;
+      await auth.signOut();
+    }
+  } else {
+    unsubs.forEach((u) => u());
+    unsubs = [];
+    currentUserRole = null;
+    currentUserPerms = [];
+    currentUserCanDelete = false;
+    currentUserName = "";
+    currentUserEmail = "";
+    farmUsers = [];
+    document.getElementById("loginScreen").style.display = "flex";
+    document.getElementById("appLayout").style.display = "none";
   }
+});
 
-  const toggleGroup = (id, show) => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = show ? "" : "none";
-  };
+function applyRoleUI() {
+  const showTx = hasUserPerm("tx");
+  const showBal = hasUserPerm("balance");
+  document.getElementById("group-tx").style.display = (showTx || showBal) ? "block" : "none";
+  document.querySelectorAll("#group-tx .menu-item").forEach((btn) => {
+    const oc = btn.getAttribute("onclick") || "";
+    if (oc.includes("'balance'")) btn.style.display = showBal ? "block" : "none";
+    else btn.style.display = showTx ? "block" : "none";
+  });
 
-  toggleGroup("group-tx", hasUserPerm("tx") || hasUserPerm("balance"));
-  toggleGroup("group-stock", hasUserPerm("stock"));
-  toggleGroup("group-reports", hasUserPerm("reports"));
-  toggleGroup("group-tasks", hasUserPerm("tasks"));
-  toggleGroup("group-users", isAdmin());
+  document.getElementById("group-stock").style.display = hasUserPerm("stock") ? "block" : "none";
+  document.getElementById("group-reports").style.display = hasUserPerm("reports") ? "block" : "none";
+  document.getElementById("group-tasks").style.display = hasUserPerm("tasks") ? "block" : "none";
+  document.getElementById("group-users").style.display = currentUserRole === "admin" ? "block" : "none";
 }
 
-// ===== الاستماع لبيانات Firestore =====
 function startListeners() {
-  unsubscribers.forEach((u) => typeof u === "function" && u());
-  unsubscribers = [];
+  if (unsubs.length > 0 || !currentUserRole) return;
 
   if (hasUserPerm("tx") || hasUserPerm("balance")) {
-    unsubscribers.push(
-      db.collection("transactions").orderBy("date", "desc").onSnapshot((snap) => {
-        transactions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (currentPage === "list-tx") renderTxList();
-        if (currentPage === "balance") renderPage("balance");
+    unsubs.push(
+      db.collection("transactions").orderBy("createdAt").onSnapshot((snap) => {
+        transactions = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "list-tx") renderTxCards();
+        if (["balance", "reports"].includes(currentPage)) showPage(currentPage);
       })
     );
-    unsubscribers.push(
-      db.collection("txTypes").onSnapshot((snap) => {
-        const list = snap.docs.map((d) => d.data().name).filter(Boolean);
-        if (list.length) txTypes = list;
-        if (currentPage === "add-tx") renderTxTypeDropdown();
+  }
+
+  if (hasUserPerm("tx")) {
+    unsubs.push(
+      db.collection("txTypes").orderBy("createdAt").onSnapshot((snap) => {
+        customTypes = snap.docs.map((d) => d.data().name);
+        if (currentPage === "add-tx") renderTxTypeOptions();
       })
     );
   }
 
   if (hasUserPerm("stock")) {
-    unsubscribers.push(
-      db.collection("fertTypes").onSnapshot((snap) => {
-        fertTypes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (currentPage === "items") renderStockItemsDropdowns();
-      })
-    );
-    unsubscribers.push(
-      db.collection("activeTypes").onSnapshot((snap) => {
-        activeTypes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (currentPage === "items") renderStockItemsDropdowns();
-      })
-    );
-    unsubscribers.push(
-      db.collection("stockItems").onSnapshot((snap) => {
-        stockItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (currentPage === "items") renderItemsTable();
+    unsubs.push(
+      db.collection("fertTypes").orderBy("createdAt").onSnapshot((snap) => {
+        customFertTypes = snap.docs.map((d) => d.data().name);
         if (currentPage === "add-stock") renderStockDropdowns();
-        if (currentPage === "stock-list") renderPage("stock-list");
-      })
-    );
-    unsubscribers.push(
-      db.collection("stockMoves").orderBy("date", "desc").onSnapshot((snap) => {
-        stockMoves = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      }),
+      db.collection("activeTypes").orderBy("createdAt").onSnapshot((snap) => {
+        customActiveTypes = snap.docs.map((d) => d.data().name);
+        if (currentPage === "add-stock") renderStockDropdowns();
+      }),
+      db.collection("stockItems").orderBy("createdAt").onSnapshot((snap) => {
+        stockItems = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "items") renderItemCards();
+        if (currentPage === "reports") showPage(currentPage);
+        if (currentPage === "add-stock") renderStockDropdowns();
         if (currentPage === "stock-list") renderStockView();
+      }),
+      db.collection("stockMoves").orderBy("createdAt").onSnapshot((snap) => {
+        stockMoves = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "stock-list") renderStockView();
+        if (currentPage === "items") renderItemCards();
       })
     );
   }
 
   if (hasUserPerm("reports")) {
-    unsubscribers.push(
-      db.collection("farmReports").orderBy("date", "desc").onSnapshot((snap) => {
-        farmReports = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (currentPage === "reports") renderReportsList();
+    unsubs.push(
+      db.collection("farmReports").orderBy("createdAt").onSnapshot((snap) => {
+        farmReports = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "reports") showPage(currentPage);
       })
     );
   }
 
   if (hasUserPerm("tasks")) {
-    unsubscribers.push(
-      db.collection("farmTasks").orderBy("createdAt", "desc").onSnapshot((snap) => {
-        farmTasks = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-        if (currentPage === "tasks") renderTasksList();
+    unsubs.push(
+      db.collection("farmTasks").orderBy("createdAt").onSnapshot((snap) => {
+        farmTasks = snap.docs.map((d) => ({ docId: d.id, ...d.data() }));
+        if (currentPage === "tasks") renderTaskCards();
+        if (currentPage === "reports") showPage(currentPage);
       })
     );
   }
 
-  if (isAdmin()) {
-    unsubscribers.push(
+  if (currentUserRole === "admin") {
+    unsubs.push(
       db.collection("users").onSnapshot((snap) => {
-        allUsers = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        farmUsers = snap.docs.map((d) => ({ email: d.id, ...d.data() }));
         if (currentPage === "users") renderUsersList();
       })
     );
   }
 }
 
-// ===== ضغط الصور والرفع على Cloudinary =====
-function resizeImageBlob(file, maxW = 1200, quality = 0.75) {
-  return new Promise((resolve) => {
-    if (!file.type.startsWith("image/")) {
-      resolve(file);
-      return;
-    }
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      let w = img.width;
-      let h = img.height;
-      if (w > maxW) {
-        h = Math.round((h * maxW) / w);
-        w = maxW;
-      }
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(img, 0, 0, w, h);
-      canvas.toBlob(
-        (blob) => resolve(blob || file),
-        "image/jpeg",
-        quality
-      );
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve(file);
-    };
-    img.src = url;
+function loginUser() {
+  let email = document.getElementById("loginEmail").value.trim();
+  let pass = document.getElementById("loginPass").value;
+  let errEl = document.getElementById("loginErr");
+  errEl.innerText = "";
+  auth.signInWithEmailAndPassword(email, pass).catch((err) => {
+    errEl.innerText = err.message;
   });
 }
 
-async function uploadToCloudinary(file) {
-  const maxBytes = 10 * 1024 * 1024; // 10 MB
-  let fileToUpload = file;
-  if (file.type.startsWith("image/")) {
-    fileToUpload = await resizeImageBlob(file, 1200, 0.75);
-  }
-  if (fileToUpload.size > maxBytes) {
-    throw new Error(`الملف "${file.name}" أكبر من 10 ميجابايت`);
-  }
-
-  const formData = new FormData();
-  formData.append("file", fileToUpload, file.name);
-  formData.append("upload_preset", CLOUDINARY_PRESET);
-
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOUD}/auto/upload`, {
-    method: "POST",
-    body: formData
-  });
-  const data = await res.json();
-  if (!res.ok || !data.secure_url) {
-    throw new Error(data.error?.message || "فشل رفع الملف على Cloudinary");
-  }
-  return {
-    name: file.name,
-    url: data.secure_url,
-    type: file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg")
-  };
+function logoutUser() {
+  auth.signOut();
 }
 
-async function uploadFilesList(inputId) {
-  const input = document.getElementById(inputId);
-  const files = input && input.files ? Array.from(input.files) : [];
-  const uploaded = [];
-  for (const f of files) {
-    const item = await uploadToCloudinary(f);
-    uploaded.push(item);
-  }
-  return uploaded;
-}
-
-function renderAttachmentButtons(attachments) {
-  if (!Array.isArray(attachments) || !attachments.length) {
-    return '<span style="color:#9ca3af; font-size:12px;">بدون مرفق</span>';
-  }
-  return attachments
-    .map((att, idx) => {
-      const src = att.url || att.data || "";
-      const isPdf = (att.type || "").includes("pdf") || (att.name || "").toLowerCase().endsWith(".pdf");
-      const icon = isPdf ? "📄" : "🖼️";
-      const safeSrc = src.replace(/'/g, "\\'");
-      const safeName = (att.name || `مرفق ${idx + 1}`).replace(/'/g, "\\'");
-      return `<button type="button" onclick="viewAttachment('${safeSrc}', '${safeName}')" style="background:#1e293b; color:#4ade80; border:1px solid #334155; padding:4px 8px; border-radius:6px; cursor:pointer; font-size:12px; margin:2px;">${icon} عرض</button>`;
-    })
-    .join(" ");
-}
-
-function viewAttachment(src, name) {
-  if (!src) return;
-  if (src.startsWith("http")) {
-    window.open(src, "_blank", "noopener");
-    return;
-  }
-  const w = window.open("", "_blank");
-  if (!w) return;
-  if (src.startsWith("data:application/pdf")) {
-    w.document.write(`<title>${name}</title><iframe src="${src}" style="width:100%;height:100vh;border:none;"></iframe>`);
-  } else {
-    w.document.write(`<title>${name}</title><body style="margin:0;background:#111;display:flex;justify-content:center;align-items:center;min-height:100vh;"><img src="${src}" style="max-width:100%;max-height:100vh;"></body>`);
-  }
-}
-
-// ===== التنقل بين الصفحات =====
-function showPage(page) {
+function showPage(page, keepEdit) {
   const allowed = getAllowedPages();
-  if (!allowed.includes(page)) {
-    page = allowed[0] || "add-tx";
+  if (currentUserRole && !allowed.includes(page)) {
+    page = allowed[0];
   }
   currentPage = page;
-  document.querySelectorAll(".menu-item").forEach((el) => el.classList.remove("active"));
-  const activeBtn = document.querySelector(`.menu-item[onclick*="'${page}'"]`);
-  if (activeBtn) activeBtn.classList.add("active");
+  document.querySelector(".sidebar").classList.remove("open");
+  if (!keepEdit) {
+    editingTxId = null;
+    editingMoveId = null;
+    editingItemId = null;
+    editingTaskId = null;
+  }
+  document.querySelectorAll(".menu-item").forEach(function (btn) {
+    const onclickAttr = btn.getAttribute("onclick") || "";
+    btn.classList.toggle("active", onclickAttr.includes("'" + page + "'"));
+  });
 
-  const sb = document.querySelector(".sidebar");
-  if (sb && sb.classList.contains("open")) sb.classList.remove("open");
-
-  renderPage(page);
-}
-
-function renderPage(page) {
-  const title = document.getElementById("pageTitle");
-  const body = document.getElementById("pageBody");
-  if (!title || !body) return;
-
-  const today = new Date().toISOString().split("T")[0];
+  let title = document.getElementById("pageTitle");
+  let body = document.getElementById("pageBody");
+  let today = new Date().toISOString().split("T")[0];
 
   if (page === "add-tx") {
-    title.innerText = "تسجيل معاملة جديدة";
+    title.innerText = editingTxId ? "تعديل معاملة" : "إضافة معاملة";
     body.innerHTML = `
-      <div class="card">
-        <div class="form-group">
-          <label>التاريخ</label>
-          <input type="date" id="txDate" value="${today}">
-        </div>
-        <div class="form-group">
-          <label>نوع المعاملة</label>
-          <select id="txKind">
-            <option value="وارد">وارد (إيراد)</option>
-            <option value="منصرف">منصرف (مصروف)</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>التصنيف</label>
-          <select id="txType"></select>
-        </div>
-        <div class="form-group">
-          <label>المبلغ (جنيه)</label>
-          <input type="number" id="txAmount" placeholder="0.00" step="0.01">
-        </div>
-        <div class="form-group">
-          <label>البيان / التفاصيل</label>
-          <input type="text" id="txDesc" placeholder="اكتب تفاصيل المعاملة...">
-        </div>
-        <div class="form-group">
-          <label>صورة الفاتورة / ملف PDF (مطلوب - حد أقصى 10 ميجا) *</label>
-          <input type="file" id="txFiles" multiple accept="image/*,.pdf">
-        </div>
-        <button class="btn-primary" onclick="saveTransaction()">حفظ المعاملة</button>
-        <p id="txMsg" style="margin-top:12px; color:#4ade80;"></p>
+      <div class="form-group">
+        <label>تاريخ *</label>
+        <input type="date" id="txDate" value="${today}">
       </div>
+      <div class="form-group">
+        <label>وارد</label>
+        <input type="number" id="txIncome" placeholder="0">
+      </div>
+      <div class="form-group">
+        <label>منصرف</label>
+        <input type="number" id="txExpense" placeholder="0">
+      </div>
+      <div class="form-group">
+        <label>وصف *</label>
+        <input type="text" id="txDesc" placeholder="مثال: ملو انبوبة لاستراحة">
+      </div>
+      <div class="form-group">
+        <label>نوع *</label>
+        <input type="text" id="txTypeSearch" oninput="renderTxTypeOptions()" placeholder="🔍 بحث في الأنواع..." style="margin-bottom:8px;">
+        <div style="display:flex; gap:8px;">
+          <select id="txType" style="flex:1;"></select>
+          <button type="button" onclick="toggleBox('newTypeBox')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
+        </div>
+        <div id="newTypeBox" style="display:none; margin-top:8px; gap:8px;">
+          <input type="text" id="newTypeInput" placeholder="اكتب اسم النوع الجديد..." style="flex:1;">
+          <button type="button" onclick="saveNewTxType()" class="btn-primary">حفظ النوع</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>مرفق (يُسمح بما يصل إلى 10)</label>
+        <input type="file" id="txFiles" multiple accept="image/*,.pdf">
+      </div>
+      <button class="btn-primary" onclick="saveTransaction()">تم</button>
+      <p id="txMsg" style="margin-top:12px; color:#4ade80;"></p>
     `;
-    renderTxTypeDropdown();
+    renderTxTypeOptions();
   } else if (page === "list-tx") {
     title.innerText = "بيان معاملات - للمحاسب";
     body.innerHTML = `
-      <div class="card">
-        <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
-          <input type="text" id="txSearch" oninput="renderTxList()" placeholder="بحث بالبيان أو التصنيف..." style="flex:2; min-width:160px;">
-          <select id="txKindFilter" onchange="renderTxList()" style="flex:1; min-width:110px;">
-            <option value="">الكل</option>
-            <option value="وارد">الوارد فقط</option>
-            <option value="منصرف">المنصرف فقط</option>
-          </select>
-          <input type="date" id="txFromDate" onchange="renderTxList()" title="من تاريخ" style="flex:1; min-width:130px;">
-          <input type="date" id="txToDate" onchange="renderTxList()" title="إلى تاريخ" style="flex:1; min-width:130px;">
-          <button onclick="clearTxDates()" style="background:#3f3f46; color:white; border:none; padding:10px 12px; border-radius:8px; cursor:pointer;">مسح التاريخ</button>
-          <button onclick="exportTxCSV()" style="background:#16a34a; color:white; border:none; padding:10px 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
-        </div>
-        <div id="txPeriodSummary" style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:14px;"></div>
-        <div id="txTableContainer"></div>
+      <div style="display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+        <input type="text" id="txSearch" oninput="renderTxCards()" placeholder="🔍 بحث بالوصف أو النوع..." style="flex:2; min-width:160px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button onclick="toggleSort('list-tx')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
+        <button onclick="exportTxCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
+        <button onclick="showPage('add-tx')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
       </div>
+      <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
+        <span style="color:#a1a1aa; font-size:13px;">من:</span>
+        <input type="date" id="txFromDate" onchange="renderTxCards()" style="flex:1; min-width:130px; padding:8px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <span style="color:#a1a1aa; font-size:13px;">إلى:</span>
+        <input type="date" id="txToDate" onchange="renderTxCards()" style="flex:1; min-width:130px; padding:8px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button onclick="clearTxDates()" style="background:#3f3f46; color:white; border:none; padding:8px 12px; border-radius:8px; cursor:pointer;">الكل</button>
+      </div>
+      <div id="txPeriodSummary" style="margin-bottom:14px;"></div>
+      <div id="txCards"></div>
     `;
-    renderTxList();
+    renderTxCards();
   } else if (page === "balance") {
-    title.innerText = "الرصيد والملخص المالي";
-    const totalIn = transactions.filter((t) => t.kind === "وارد").reduce((s, t) => s + Number(t.amount || 0), 0);
-    const totalOut = transactions.filter((t) => t.kind === "منصرف").reduce((s, t) => s + Number(t.amount || 0), 0);
-    const net = totalIn - totalOut;
+    title.innerText = "رصيد";
+    let totalIn = 0, totalOut = 0;
+    transactions.forEach(function (tx) {
+      totalIn += tx.income;
+      totalOut += tx.expense;
+    });
+    let net = totalIn - totalOut;
+    let color = net >= 0 ? "#16a34a" : "#ef4444";
     body.innerHTML = `
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:16px;">
-        <div class="card">
-          <div style="color:#9ca3af; font-size:14px;">إجمالي الوارد</div>
-          <div style="font-size:26px; font-weight:bold; color:#4ade80; margin-top:8px;">${totalIn.toLocaleString()} ج.م</div>
+      <div style="background:white; color:#18181b; padding:30px; border-radius:12px; text-align:center;">
+        <div style="font-size:38px; font-weight:bold; color:${color};" dir="ltr">
+          ${net.toLocaleString("en-US", { minimumFractionDigits: 2 })}
         </div>
-        <div class="card">
-          <div style="color:#9ca3af; font-size:14px;">إجمالي المنصرف</div>
-          <div style="font-size:26px; font-weight:bold; color:#f87171; margin-top:8px;">${totalOut.toLocaleString()} ج.م</div>
-        </div>
-        <div class="card">
-          <div style="color:#9ca3af; font-size:14px;">صافي الرصيد</div>
-          <div style="font-size:26px; font-weight:bold; color:${net >= 0 ? "#4ade80" : "#f87171"}; margin-top:8px;">${net.toLocaleString()} ج.م</div>
-        </div>
+        <div style="color:#52525b; margin-top:8px; font-size:16px;">رصيد متبقي في الخزينة</div>
+      </div>
+      <div style="display:flex; justify-content:space-around; margin-top:18px; color:#d4d4d8;">
+        <div>إجمالي الوارد: <strong style="color:#4ade80;">${totalIn.toLocaleString()}</strong></div>
+        <div>إجمالي المنصرف: <strong style="color:#f87171;">${totalOut.toLocaleString()}</strong></div>
       </div>
     `;
   } else if (page === "items") {
     title.innerText = "بيان جميع الأصناف";
     body.innerHTML = `
-      <div class="card" style="margin-bottom:16px;">
-        <h3 style="margin-top:0;">إضافة صنف جديد</h3>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
-          <input type="text" id="itemName" placeholder="اسم الصنف">
-          <select id="itemFert"></select>
-          <select id="itemActive"></select>
-          <input type="text" id="itemUnit" placeholder="الوحدة (كيلو / لتر / شيكارة)">
-        </div>
-        <div style="margin-top:12px; display:flex; gap:10px; flex-wrap:wrap;">
-          <button class="btn-primary" onclick="saveStockItem()">إضافة الصنف</button>
-          <button onclick="exportItemsCSV()" style="background:#16a34a; color:white; border:none; padding:10px 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
-        </div>
-        <p id="itemMsg" style="margin-top:10px; color:#4ade80;"></p>
+      <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
+        <input type="text" id="newItemName" placeholder="اسم الصنف" style="flex:2; min-width:150px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <input type="text" id="newItemUnit" placeholder="الوحدة (كيلو / لتر)" style="flex:1; min-width:100px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <input type="text" id="newItemCat" placeholder="التصنيف (سماد / مبيد)" style="flex:1; min-width:120px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button id="saveItemBtn" class="btn-primary" onclick="addItem()">إضافة صنف</button>
       </div>
-      <div class="card">
-        <div id="itemsTableContainer"></div>
+      <div style="display:flex; gap:8px; margin-bottom:16px;">
+        <input type="text" id="itemSearch" oninput="renderItemCards()" placeholder="🔍 بحث في الأصناف أو التصنيف..." style="flex:1; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button onclick="toggleSort('items')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
+        <button onclick="exportItemsCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
       </div>
+      <div id="itemCards"></div>
     `;
-    renderStockItemsDropdowns();
-    renderItemsTable();
+    renderItemCards();
   } else if (page === "add-stock") {
-    title.innerText = "إضافة حركة مخزن";
+    title.innerText = editingMoveId ? "تعديل حركة مخزن" : "إضافة حركة مخزن";
     body.innerHTML = `
-      <div class="card">
-        <div class="form-group">
-          <label>التاريخ</label>
-          <input type="date" id="stDate" value="${today}">
-        </div>
-        <div class="form-group">
-          <label>نوع الحركة</label>
-          <select id="stType">
-            <option value="وارد">وارد للمخزن</option>
-            <option value="منصرف">منصرف من المخزن</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>الصنف</label>
-          <select id="stItem"></select>
-        </div>
-        <div class="form-group">
-          <label>الكمية</label>
-          <input type="number" id="stQty" placeholder="0" step="0.01">
-        </div>
-        <div class="form-group">
-          <label>ملاحظات</label>
-          <input type="text" id="stNote" placeholder="ملاحظات إضافية...">
-        </div>
-        <div class="form-group">
-          <label>صورة / ملف PDF (مطلوب - حد أقصى 10 ميجا) *</label>
-          <input type="file" id="stFiles" multiple accept="image/*,.pdf">
-        </div>
-        <button class="btn-primary" onclick="saveStockMove()">حفظ الحركة</button>
-        <p id="stMsg" style="margin-top:12px; color:#4ade80;"></p>
+      <div class="form-group">
+        <label>تاريخ *</label>
+        <input type="date" id="stDate" value="${today}">
       </div>
+      <div class="form-group">
+        <label>وارد كمية</label>
+        <input type="number" id="stIn" placeholder="0">
+      </div>
+      <div class="form-group">
+        <label>منصرف كمية</label>
+        <input type="number" id="stOut" placeholder="0">
+      </div>
+      <div class="form-group">
+        <label>الصنف *</label>
+        <div style="display:flex; gap:8px;">
+          <select id="stItem" style="flex:1;"></select>
+          <button type="button" onclick="toggleBox('quickItemBox')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
+        </div>
+        <div id="quickItemBox" style="display:none; margin-top:8px; gap:8px;">
+          <input type="text" id="qItemName" placeholder="اسم الصنف الجديد..." style="flex:2;">
+          <input type="text" id="qItemUnit" placeholder="الوحدة" style="flex:1;">
+          <button type="button" onclick="saveQuickItem()" class="btn-primary">حفظ</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>نوع التسميد</label>
+        <div style="display:flex; gap:8px;">
+          <select id="stFertType" style="flex:1;"></select>
+          <button type="button" onclick="toggleBox('quickFertBox')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
+        </div>
+        <div id="quickFertBox" style="display:none; margin-top:8px; gap:8px;">
+          <input type="text" id="qFertName" placeholder="نوع تسميد جديد..." style="flex:1;">
+          <button type="button" onclick="saveQuickOption('fertTypes', 'qFertName', 'quickFertBox')" class="btn-primary">حفظ</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>المادة الفعالة</label>
+        <div style="display:flex; gap:8px;">
+          <select id="stActive" style="flex:1;"></select>
+          <button type="button" onclick="toggleBox('quickActiveBox')" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:20px; cursor:pointer;">+</button>
+        </div>
+        <div id="quickActiveBox" style="display:none; margin-top:8px; gap:8px;">
+          <input type="text" id="qActiveName" placeholder="مادة فعالة جديدة..." style="flex:1;">
+          <button type="button" onclick="saveQuickOption('activeTypes', 'qActiveName', 'quickActiveBox')" class="btn-primary">حفظ</button>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>الوصف</label>
+        <input type="text" id="stNote" placeholder="الوصف...">
+      </div>
+      <div class="form-group">
+        <label>مرفق (يُسمح بما يصل إلى 10)</label>
+        <input type="file" id="stFiles" multiple accept="image/*,.pdf">
+      </div>
+      <button class="btn-primary" onclick="saveStockMove()">Submit</button>
+      <p id="stMsg" style="margin-top:12px; color:#4ade80;"></p>
     `;
     renderStockDropdowns();
   } else if (page === "stock-list") {
     title.innerText = "بيان حركات مجمع";
     let itemOpts = stockItems.map((i) => `<option value="${i.name}">${i.name}</option>`).join("");
     body.innerHTML = `
-      <div class="card">
-        <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
-          <select id="sumItemFilter" onchange="renderStockView()" style="flex:1; min-width:140px;">
-            <option value="">كل الأصناف</option>
-            ${itemOpts}
-          </select>
-          <input type="date" id="sumDateFilter" onchange="renderStockView()" style="flex:1; min-width:140px;">
-          <button onclick="clearStockFilters()" style="background:#3f3f46; color:white; border:none; padding:10px 14px; border-radius:8px; cursor:pointer;">مسح الفلتر</button>
-          <button onclick="exportStockCSV()" style="background:#16a34a; color:white; border:none; padding:10px 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
-        </div>
-        <div id="stockTableContainer"></div>
+      <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
+        <select id="sumItemFilter" onchange="renderStockView()" style="flex:1; min-width:140px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+          <option value="">كل الأصناف</option>
+          ${itemOpts}
+        </select>
+        <input type="date" id="sumDateFilter" onchange="renderStockView()" style="flex:1; min-width:140px; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button onclick="clearStockFilters()" style="background:#3f3f46; color:white; border:none; padding:0 12px; border-radius:8px; cursor:pointer;">الكل</button>
+        <button onclick="toggleStockMode()" id="stockModeBtn" style="background:#2563eb; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">عرض التفصيلي</button>
+        <button onclick="exportStockCSV()" style="background:#16a34a; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">📥 إكسل</button>
+        <button onclick="showPage('add-stock')" style="background:#22c55e; color:#052e16; font-weight:bold; border:none; padding:0 14px; border-radius:8px; font-size:18px; cursor:pointer;">+</button>
       </div>
+      <div id="stockContainer"></div>
     `;
     renderStockView();
   } else if (page === "reports") {
     title.innerText = "تقارير عامة";
-    body.innerHTML = `
-      <div class="card" style="margin-bottom:16px;">
-        <div class="form-group">
-          <label>التاريخ</label>
-          <input type="date" id="repDate" value="${today}">
-        </div>
-        <div class="form-group">
-          <label>عنوان التقرير</label>
-          <input type="text" id="repTitle" placeholder="مثال: تقرير الري والتسميد">
-        </div>
-        <div class="form-group">
-          <label>التفاصيل</label>
-          <textarea id="repBody" rows="4" placeholder="اكتب تفاصيل التقرير..."></textarea>
-        </div>
-        <button class="btn-primary" onclick="saveReport()">حفظ التقرير</button>
-        <p id="repMsg" style="margin-top:10px; color:#4ade80;"></p>
-      </div>
-      <div id="reportsListContainer"></div>
+    let totalIn = 0, totalOut = 0;
+    transactions.forEach((tx) => { totalIn += tx.income; totalOut += tx.expense; });
+    let pendingTasks = farmTasks.filter((t) => !t.done).length;
+
+    let canSeeFinance = hasUserPerm("tx") || hasUserPerm("balance");
+    let canSeeStock = hasUserPerm("stock");
+    let canSeeTasks = hasUserPerm("tasks");
+    let canDel = canUserModify();
+
+    let summaryCards = `
+      ${canSeeFinance ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
+        <div style="color:#a1a1aa; font-size:13px;">صافي الخزينة</div>
+        <strong style="font-size:20px; color:#4ade80;">${(totalIn - totalOut).toLocaleString()}</strong>
+      </div>` : ""}
+      ${canSeeStock ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
+        <div style="color:#a1a1aa; font-size:13px;">أصناف المخزن</div>
+        <strong style="font-size:20px; color:#60a5fa;">${stockItems.length}</strong>
+      </div>` : ""}
+      ${canSeeTasks ? `<div style="background:#18181b; padding:14px; border-radius:8px; border:1px solid #3f3f46;">
+        <div style="color:#a1a1aa; font-size:13px;">مهام قيد التنفيذ</div>
+        <strong style="font-size:20px; color:#facc15;">${pendingTasks}</strong>
+      </div>` : ""}
     `;
-    renderReportsList();
+
+    let repHtml = farmReports.slice().reverse().map((r) => {
+      let filesHtml = (r.attachments || []).map((f, idx) =>
+        f.data ? `<button onclick="viewAttachment('${f.data}')" style="background:#3b82f6; color:white; border:none; padding:4px 10px; border-radius:5px; font-size:12px; cursor:pointer; margin-left:4px;">📎 عرض الملف ${idx + 1}</button>` : `<span style="font-size:12px; color:#a1a1aa;">📄 ${f.name}</span>`
+      ).join("");
+
+      return `
+        <div style="background:#18181b; padding:14px; border-radius:8px; margin-top:10px; border:1px solid #3f3f46;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <strong>${r.title}</strong>
+            <span style="color:#a1a1aa; font-size:13px;">${r.date}</span>
+          </div>
+          ${r.details ? `<p style="color:#d4d4d8; margin-bottom:8px;">${r.details}</p>` : ""}
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
+            <div>${filesHtml}</div>
+            ${canDel ? `<button onclick="deleteReport('${r.docId}')" style="background:#ef4444; color:white; border:none; padding:4px 10px; border-radius:5px; cursor:pointer;">حذف</button>` : ""}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    body.innerHTML = `
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:12px; margin-bottom:24px; text-align:center;">
+        ${summaryCards}
+      </div>
+
+      <h3 style="margin-bottom:12px;">إضافة تقرير أو ملف</h3>
+      <div class="form-group">
+        <label>تاريخ</label>
+        <input type="date" id="repDate" value="${today}">
+      </div>
+      <div class="form-group">
+        <label>العنوان *</label>
+        <input type="text" id="repTitle" placeholder="مثال: رسم تخطيطي للمزرعة">
+      </div>
+      <div class="form-group">
+        <label>التفاصيل (اختياري)</label>
+        <input type="text" id="repDetails" placeholder="اكتب ملخص أو ملاحظات...">
+      </div>
+      <div class="form-group">
+        <label>الملف (يُسمح بما يصل إلى 10)</label>
+        <input type="file" id="repFiles" multiple accept="image/*,.pdf">
+      </div>
+      <button class="btn-primary" onclick="addReport()">حفظ التقرير</button>
+      <div style="margin-top:20px;">${repHtml}</div>
+    `;
   } else if (page === "tasks") {
     title.innerText = "مهام تحت التنفيذ";
     body.innerHTML = `
-      <div class="card" style="margin-bottom:16px;">
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <input type="text" id="taskTitle" placeholder="اكتب المهمة المطلوبة..." style="flex:2; min-width:180px;">
-          <input type="date" id="taskDue" value="${today}" style="flex:1; min-width:130px;">
-          <button class="btn-primary" onclick="saveTask()">إضافة مهمة</button>
-        </div>
+      <div style="display:flex; gap:8px; margin-bottom:16px;">
+        <input type="text" id="taskSearch" oninput="renderTaskCards()" placeholder="🔍 بحث في المهام أو المسؤول..." style="flex:1; padding:10px; background:#18181b; color:white; border:1px solid #3f3f46; border-radius:8px;">
+        <button onclick="toggleSort('tasks')" style="background:#3f3f46; color:white; border:none; padding:0 14px; border-radius:8px; cursor:pointer;">⇅ ترتيب</button>
+        <button onclick="toggleTaskForm()" style="background:#3b82f6; color:white; border:none; padding:0 16px; border-radius:8px; font-size:15px; cursor:pointer;">+ إضافة مهمة</button>
       </div>
-      <div id="tasksListContainer"></div>
+
+      <div id="taskFormBox" style="display:none; background:#18181b; padding:18px; border-radius:10px; border:1px solid #3f3f46; margin-bottom:18px;">
+        <div class="form-group">
+          <label>اسم المهمة *</label>
+          <input type="text" id="fTaskTitle" placeholder="مثال: صيانة شبكة الري">
+        </div>
+        <div class="form-group">
+          <label>تفاصيل *</label>
+          <input type="text" id="fTaskDetails" placeholder="اكتب تفاصيل المهمة...">
+        </div>
+        <div class="form-group">
+          <label>مهام مكلفة من *</label>
+          <input type="text" id="fTaskFrom" placeholder="اسم المكلف بالمهمة">
+        </div>
+        <div class="form-group">
+          <label>مهام مكلفة إلى *</label>
+          <input type="text" id="fTaskTo" placeholder="اسم المنفذ">
+        </div>
+        <div class="form-group">
+          <label>تاريخ إنجاز المطلوب</label>
+          <input type="date" id="fTaskDue" value="${today}">
+        </div>
+        <div class="form-group">
+          <label>الأولوية</label>
+          <select id="fTaskPriority">
+            <option value="">- تحديد -</option>
+            <option value="عادي">عادي</option>
+            <option value="متوسط">متوسط</option>
+            <option value="عاجل">عاجل</option>
+          </select>
+        </div>
+        <div class="form-group" style="display:flex; align-items:center; gap:10px;">
+          <input type="checkbox" id="fTaskDone" style="width:auto;">
+          <label style="margin:0;">تم التنفيذ</label>
+        </div>
+        <div class="form-group">
+          <label>ملاحظات</label>
+          <input type="text" id="fTaskNotes" placeholder="ملاحظات إضافية...">
+        </div>
+        <div class="form-group">
+          <label>File upload (يُسمح بما يصل إلى 10)</label>
+          <input type="file" id="fTaskFiles" multiple accept="image/*,.pdf">
+        </div>
+        <button class="btn-primary" onclick="saveFarmTask()">Submit</button>
+      </div>
+
+      <div id="taskCards"></div>
     `;
-    renderTasksList();
+    renderTaskCards();
   } else if (page === "users") {
-    title.innerText = "إدارة المستخدمين";
+    title.innerText = "إدارة المستخدمين والصلاحيات";
+    const checksHtml = PERM_OPTIONS.map((p) => `
+      <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:14px;">
+        <input type="checkbox" class="new-user-perm" value="${p.key}" style="width:auto;">
+        <span>${p.label}</span>
+      </label>
+    `).join("");
+
     body.innerHTML = `
-      <div class="card" style="margin-bottom:16px;">
-        <h3 style="margin-top:0;">إضافة مستخدم جديد</h3>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
-          <input type="text" id="newUserName" placeholder="الاسم">
-          <input type="email" id="newUserEmail" placeholder="البريد الإلكتروني">
-          <input type="password" id="newUserPass" placeholder="كلمة المرور (6 أحرف+)">
-          <input type="text" id="newUserRole" placeholder="المسمى (محاسب / مهندس)">
+      <h3 style="margin-bottom:12px;">إضافة مستخدم جديد</h3>
+      <div class="form-group">
+        <label>الاسم *</label>
+        <input type="text" id="uName" placeholder="مثال: أحمد (محاسب)">
+      </div>
+      <div class="form-group">
+        <label>البريد الإلكتروني *</label>
+        <input type="email" id="uEmail" placeholder="example@gmail.com">
+      </div>
+      <div class="form-group">
+        <label>كلمة المرور (6 أحرف على الأقل للمستخدم الجديد)</label>
+        <input type="password" id="uPass" placeholder="••••••">
+      </div>
+      <div class="form-group">
+        <label>الدور الأساسي (قالب سريع)</label>
+        <select id="uRole" onchange="applyRolePresetToForm()">
+          <option value="accountant">محاسب</option>
+          <option value="storekeeper">أمين مخزن / مهندس</option>
+          <option value="supervisor">مشرف</option>
+          <option value="admin">مدير عام (صلاحية كاملة)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>الأقسام والصلاحيات المسموحة لهذا المستخدم:</label>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; background:#18181b; padding:12px; border-radius:8px; border:1px solid #3f3f46;">
+          ${checksHtml}
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:14px; color:#facc15;">
+            <input type="checkbox" id="uCanDelete" style="width:auto;">
+            <span>السماح بالتعديل والحذف</span>
+          </label>
         </div>
-        <button class="btn-primary" style="margin-top:12px;" onclick="createNewUser()">إنشاء الحساب</button>
-        <p id="userMsg" style="margin-top:10px; color:#4ade80;"></p>
       </div>
-      <div class="card">
-        <div id="usersListContainer"></div>
-      </div>
+      <button class="btn-primary" onclick="saveFarmUser()">إضافة / حفظ المستخدم</button>
+      <p id="uMsg" style="margin-top:12px; color:#4ade80;"></p>
+
+      <h3 style="margin-top:24px; margin-bottom:12px;">المستخدمون الحاليون (عدل أي صلاحية بالضغط مباشرة)</h3>
+      <div id="usersList"></div>
     `;
+    applyRolePresetToForm();
     renderUsersList();
   }
 }
 
-// ===== دوال المعاملات المالية =====
-function renderTxTypeDropdown() {
-  const el = document.getElementById("txType");
-  if (!el) return;
-  el.innerHTML = txTypes.map((t) => `<option value="${t}">${t}</option>`).join("");
+function applyRolePresetToForm() {
+  const role = document.getElementById("uRole")?.value || "accountant";
+  const defaults = ROLE_DEFAULT_PERMS[role] || [];
+  document.querySelectorAll(".new-user-perm").forEach((cb) => {
+    cb.checked = defaults.includes(cb.value);
+  });
+  const delCb = document.getElementById("uCanDelete");
+  if (delCb) delCb.checked = (role === "admin" || role === "accountant" || role === "storekeeper");
 }
 
-async function saveTransaction() {
-  const date = document.getElementById("txDate")?.value;
-  const kind = document.getElementById("txKind")?.value;
-  const type = document.getElementById("txType")?.value;
-  const amount = Number(document.getElementById("txAmount")?.value || 0);
-  const desc = (document.getElementById("txDesc")?.value || "").trim();
-  const filesInput = document.getElementById("txFiles");
-  const msgEl = document.getElementById("txMsg");
+async function saveFarmUser() {
+  const name = document.getElementById("uName").value.trim();
+  const email = document.getElementById("uEmail").value.trim().toLowerCase();
+  const pass = document.getElementById("uPass").value;
+  const role = document.getElementById("uRole").value;
+  const perms = Array.from(document.querySelectorAll(".new-user-perm:checked")).map((cb) => cb.value);
+  const canDelete = role === "admin" ? true : !!document.getElementById("uCanDelete")?.checked;
+  const msgEl = document.getElementById("uMsg");
+  msgEl.style.color = "#4ade80";
+  msgEl.innerText = "";
 
-  if (!date || amount <= 0) {
-    alert("من فضلك أدخل التاريخ والمبلغ بشكل صحيح");
-    return;
-  }
-  if (!filesInput || !filesInput.files || filesInput.files.length === 0) {
-    alert("لازم ترفق صورة الفاتورة أو ملف PDF قبل الحفظ");
+  if (!name || !email) {
+    alert("من فضلك اكتب الاسم والبريد الإلكتروني.");
     return;
   }
 
   try {
-    if (msgEl) {
-      msgEl.style.color = "#facc15";
-      msgEl.innerText = "جاري رفع المرفقات وحفظ المعاملة...";
+    if (pass) {
+      if (pass.length < 6) {
+        alert("كلمة المرور لازم تكون 6 أحرف على الأقل.");
+        return;
+      }
+      const secApp = firebase.initializeApp(firebaseConfig, "SecondaryUserCreate_" + Date.now());
+      try {
+        await secApp.auth().createUserWithEmailAndPassword(email, pass);
+        await secApp.auth().signOut();
+      } catch (authErr) {
+        if (authErr.code !== "auth/email-already-in-use") {
+          await secApp.delete();
+          throw authErr;
+        }
+      }
+      await secApp.delete();
     }
-    const attachments = await uploadFilesList("txFiles");
-    await db.collection("transactions").add({
-      date,
-      kind,
-      type,
-      amount,
-      desc,
-      attachments,
-      createdBy: currentUserProfile?.name || currentUserProfile?.email || "",
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    if (msgEl) {
-      msgEl.style.color = "#4ade80";
-      msgEl.innerText = "✅ تم حفظ المعاملة والمرفقات بنجاح";
-    }
-    document.getElementById("txAmount").value = "";
-    document.getElementById("txDesc").value = "";
-    filesInput.value = "";
+
+    await db.collection("users").doc(email).set({ name, role, perms, canDelete, updatedAt: Date.now() }, { merge: true });
+    document.getElementById("uName").value = "";
+    document.getElementById("uEmail").value = "";
+    document.getElementById("uPass").value = "";
+    msgEl.innerText = "تم حفظ المستخدم وصلاحياته بنجاح! ✅";
   } catch (err) {
-    if (msgEl) {
-      msgEl.style.color = "#f87171";
-      msgEl.innerText = "❌ خطأ: " + err.message;
-    }
+    msgEl.style.color = "#f87171";
+    msgEl.innerText = "خطأ: " + err.message;
   }
-}
-
-function getFilteredTransactions() {
-  const q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
-  const kind = document.getElementById("txKindFilter")?.value || "";
-  const from = document.getElementById("txFromDate")?.value || "";
-  const to = document.getElementById("txToDate")?.value || "";
-
-  return transactions.filter((t) => {
-    if (kind && t.kind !== kind) return false;
-    if (from && (t.date || "") < from) return false;
-    if (to && (t.date || "") > to) return false;
-    if (q) {
-      const hay = `${t.desc || ""} ${t.type || ""} ${t.createdBy || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-}
-
-function clearTxDates() {
-  const f = document.getElementById("txFromDate");
-  const t = document.getElementById("txToDate");
-  if (f) f.value = "";
-  if (t) t.value = "";
-  renderTxList();
-}
-
-function renderTxList() {
-  const container = document.getElementById("txTableContainer");
-  const summaryEl = document.getElementById("txPeriodSummary");
-  if (!container) return;
-
-  const list = getFilteredTransactions();
-  const totalIn = list.filter((t) => t.kind === "وارد").reduce((s, t) => s + Number(t.amount || 0), 0);
-  const totalOut = list.filter((t) => t.kind === "منصرف").reduce((s, t) => s + Number(t.amount || 0), 0);
-  const net = totalIn - totalOut;
-
-  if (summaryEl) {
-    summaryEl.innerHTML = `
-      <div style="background:#052e16; border:1px solid #166534; padding:8px 14px; border-radius:8px; color:#4ade80;">الوارد: <b>${totalIn.toLocaleString()} ج.م</b></div>
-      <div style="background:#450a0a; border:1px solid #991b1b; padding:8px 14px; border-radius:8px; color:#f87171;">المنصرف: <b>${totalOut.toLocaleString()} ج.م</b></div>
-      <div style="background:#1e293b; border:1px solid #334155; padding:8px 14px; border-radius:8px; color:#e2e8f0;">الصافي: <b>${net.toLocaleString()} ج.م</b></div>
-    `;
-  }
-
-  if (!list.length) {
-    container.innerHTML = '<p style="color:#9ca3af;">لا توجد معاملات مطابقة للبحث.</p>';
-    return;
-  }
-
-  const canDel = canUserModify();
-  container.innerHTML = `
-    <div style="overflow-x:auto;">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>التاريخ</th>
-            <th>النوع</th>
-            <th>التصنيف</th>
-            <th>المبلغ</th>
-            <th>البيان</th>
-            <th>المرفقات</th>
-            ${canDel ? "<th>حذف</th>" : ""}
-          </tr>
-        </thead>
-        <tbody>
-          ${list
-            .map(
-              (t) => `
-            <tr>
-              <td>${t.date || ""}</td>
-              <td style="color:${t.kind === "وارد" ? "#4ade80" : "#f87171"}; font-weight:bold;">${t.kind || ""}</td>
-              <td>${t.type || ""}</td>
-              <td>${Number(t.amount || 0).toLocaleString()}</td>
-              <td>${t.desc || ""}</td>
-              <td>${renderAttachmentButtons(t.attachments)}</td>
-              ${canDel ? `<td><button onclick="deleteDocById('transactions','${t.id}')" style="background:#dc2626;color:white;border:none;padding:4px 8px;border-radius:6px;cursor:pointer;">🗑️</button></td>` : ""}
-            </tr>
-          `
-            )
-            .join("")}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
-// ===== دوال المخازن والأصناف =====
-function renderStockItemsDropdowns() {
-  const fEl = document.getElementById("itemFert");
-  const aEl = document.getElementById("itemActive");
-  if (fEl) {
-    fEl.innerHTML = `<option value="">-- نوع السماد/المبيد --</option>` + fertTypes.map((x) => `<option value="${x.name}">${x.name}</option>`).join("");
-  }
-  if (aEl) {
-    aEl.innerHTML = `<option value="">-- المادة الفعالة --</option>` + activeTypes.map((x) => `<option value="${x.name}">${x.name}</option>`).join("");
-  }
-}
-
-async function saveStockItem() {
-  const name = (document.getElementById("itemName")?.value || "").trim();
-  const fert = document.getElementById("itemFert")?.value || "";
-  const active = document.getElementById("itemActive")?.value || "";
-  const unit = (document.getElementById("itemUnit")?.value || "").trim() || "وحدة";
-  const msgEl = document.getElementById("itemMsg");
-
-  if (!name) {
-    alert("أدخل اسم الصنف");
-    return;
-  }
-  await db.collection("stockItems").add({ name, fert, active, unit });
-  if (msgEl) msgEl.innerText = "✅ تم إضافة الصنف بنجاح";
-  document.getElementById("itemName").value = "";
-  document.getElementById("itemUnit").value = "";
-}
-
-function getItemBalance(itemName) {
-  return stockMoves.reduce((sum, m) => {
-    if (m.item !== itemName) return sum;
-    const q = Number(m.qty || 0);
-    return m.type === "وارد" ? sum + q : sum - q;
-  }, 0);
-}
-
-function renderItemsTable() {
-  const container = document.getElementById("itemsTableContainer");
-  if (!container) return;
-  if (!stockItems.length) {
-    container.innerHTML = '<p style="color:#9ca3af;">لا توجد أصناف مسجلة بعد.</p>';
-    return;
-  }
-  const canDel = canUserModify();
-  container.innerHTML = `
-    <div style="overflow-x:auto;">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>الصنف</th>
-            <th>النوع</th>
-            <th>المادة الفعالة</th>
-            <th>الوحدة</th>
-            <th>الرصيد الحالي</th>
-            ${canDel ? "<th>حذف</th>" : ""}
-          </tr>
-        </thead>
-        <tbody>
-          ${stockItems
-            .map((i) => {
-              const bal = getItemBalance(i.name);
-              return `
-                <tr>
-                  <td>${i.name}</td>
-                  <td>${i.fert || "-"}</td>
-                  <td>${i.active || "-"}</td>
-                  <td>${i.unit || "-"}</td>
-                  <td style="font-weight:bold; color:${bal > 0 ? "#4ade80" : "#f87171"};">${bal}</td>
-                  ${canDel ? `<td><button onclick="deleteDocById('stockItems','${i.id}')" style="background:#dc2626;color:white;border:none;padding:4px 8px;border-radius:6px;cursor:pointer;">🗑️</button></td>` : ""}
-                </tr>
-              `;
-            })
-            .join("")}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
-function renderStockDropdowns() {
-  const el = document.getElementById("stItem");
-  if (!el) return;
-  el.innerHTML = stockItems.map((i) => `<option value="${i.name}">${i.name} (${i.unit || ""})</option>`).join("");
-}
-
-async function saveStockMove() {
-  const date = document.getElementById("stDate")?.value;
-  const type = document.getElementById("stType")?.value;
-  const item = document.getElementById("stItem")?.value;
-  const qty = Number(document.getElementById("stQty")?.value || 0);
-  const note = (document.getElementById("stNote")?.value || "").trim();
-  const filesInput = document.getElementById("stFiles");
-  const msgEl = document.getElementById("stMsg");
-
-  if (!date || !item || qty <= 0) {
-    alert("أدخل التاريخ والصنف والكمية بشكل صحيح");
-    return;
-  }
-  if (!filesInput || !filesInput.files || filesInput.files.length === 0) {
-    alert("لازم ترفق صورة الإذن أو ملف PDF قبل الحفظ");
-    return;
-  }
-
-  try {
-    if (msgEl) {
-      msgEl.style.color = "#facc15";
-      msgEl.innerText = "جاري رفع المرفقات وحفظ حركة المخزن...";
-    }
-    const attachments = await uploadFilesList("stFiles");
-    await db.collection("stockMoves").add({
-      date,
-      type,
-      item,
-      qty,
-      note,
-      attachments,
-      createdBy: currentUserProfile?.name || currentUserProfile?.email || "",
-      createdAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    if (msgEl) {
-      msgEl.style.color = "#4ade80";
-      msgEl.innerText = "✅ تم حفظ حركة المخزن والمرفقات بنجاح";
-    }
-    document.getElementById("stQty").value = "";
-    document.getElementById("stNote").value = "";
-    filesInput.value = "";
-  } catch (err) {
-    if (msgEl) {
-      msgEl.style.color = "#f87171";
-      msgEl.innerText = "❌ خطأ: " + err.message;
-    }
-  }
-}
-
-function clearStockFilters() {
-  const iEl = document.getElementById("sumItemFilter");
-  const dEl = document.getElementById("sumDateFilter");
-  if (iEl) iEl.value = "";
-  if (dEl) dEl.value = "";
-  renderStockView();
-}
-
-function getFilteredStockMoves() {
-  const itemF = document.getElementById("sumItemFilter")?.value || "";
-  const dateF = document.getElementById("sumDateFilter")?.value || "";
-  return stockMoves.filter((m) => {
-    if (itemF && m.item !== itemF) return false;
-    if (dateF && m.date !== dateF) return false;
-    return true;
-  });
-}
-
-function renderStockView() {
-  const container = document.getElementById("stockTableContainer");
-  if (!container) return;
-  const list = getFilteredStockMoves();
-  if (!list.length) {
-    container.innerHTML = '<p style="color:#9ca3af;">لا توجد حركات مخزن مطابقة.</p>';
-    return;
-  }
-  const canDel = canUserModify();
-  container.innerHTML = `
-    <div style="overflow-x:auto;">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>التاريخ</th>
-            <th>الحركة</th>
-            <th>الصنف</th>
-            <th>الكمية</th>
-            <th>ملاحظات</th>
-            <th>المرفقات</th>
-            ${canDel ? "<th>حذف</th>" : ""}
-          </tr>
-        </thead>
-        <tbody>
-          ${list
-            .map(
-              (m) => `
-            <tr>
-              <td>${m.date || ""}</td>
-              <td style="color:${m.type === "وارد" ? "#4ade80" : "#f87171"}; font-weight:bold;">${m.type || ""}</td>
-              <td>${m.item || ""}</td>
-              <td>${m.qty || 0}</td>
-              <td>${m.note || ""}</td>
-              <td>${renderAttachmentButtons(m.attachments)}</td>
-              ${canDel ? `<td><button onclick="deleteDocById('stockMoves','${m.id}')" style="background:#dc2626;color:white;border:none;padding:4px 8px;border-radius:6px;cursor:pointer;">🗑️</button></td>` : ""}
-            </tr>
-          `
-            )
-            .join("")}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
-// ===== التقارير والمهام =====
-async function saveReport() {
-  const date = document.getElementById("repDate")?.value;
-  const repTitle = (document.getElementById("repTitle")?.value || "").trim();
-  const repBody = (document.getElementById("repBody")?.value || "").trim();
-  const msgEl = document.getElementById("repMsg");
-  if (!repTitle || !repBody) {
-    alert("أدخل عنوان التقرير وتفاصيله");
-    return;
-  }
-  await db.collection("farmReports").add({
-    date,
-    title: repTitle,
-    body: repBody,
-    author: currentUserProfile?.name || currentUserProfile?.email || "",
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  });
-  if (msgEl) msgEl.innerText = "✅ تم حفظ التقرير";
-  document.getElementById("repTitle").value = "";
-  document.getElementById("repBody").value = "";
-}
-
-function renderReportsList() {
-  const container = document.getElementById("reportsListContainer");
-  if (!container) return;
-  if (!farmReports.length) {
-    container.innerHTML = '<div class="card"><p style="color:#9ca3af;">لا توجد تقارير بعد.</p></div>';
-    return;
-  }
-  const canDel = canUserModify();
-  container.innerHTML = farmReports
-    .map(
-      (r) => `
-    <div class="card" style="margin-bottom:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h4 style="margin:0;">${r.title}</h4>
-        <span style="color:#9ca3af; font-size:12px;">${r.date || ""}</span>
-      </div>
-      <p style="margin:8px 0; white-space:pre-line;">${r.body}</p>
-      <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#9ca3af;">
-        <span>بواسطة: ${r.author || "-"}</span>
-        ${canDel ? `<button onclick="deleteDocById('farmReports','${r.id}')" style="background:#dc2626;color:white;border:none;padding:4px 8px;border-radius:6px;cursor:pointer;">حذف</button>` : ""}
-      </div>
-    </div>
-  `
-    )
-    .join("");
-}
-
-async function saveTask() {
-  const taskTitle = (document.getElementById("taskTitle")?.value || "").trim();
-  const due = document.getElementById("taskDue")?.value || "";
-  if (!taskTitle) return;
-  await db.collection("farmTasks").add({
-    title: taskTitle,
-    due,
-    done: false,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp()
-  });
-  document.getElementById("taskTitle").value = "";
-}
-
-async function toggleTaskDone(id, currentState) {
-  await db.collection("farmTasks").doc(id).update({ done: !currentState });
-}
-
-function renderTasksList() {
-  const container = document.getElementById("tasksListContainer");
-  if (!container) return;
-  if (!farmTasks.length) {
-    container.innerHTML = '<div class="card"><p style="color:#9ca3af;">لا توجد مهام مسجلة.</p></div>';
-    return;
-  }
-  const canDel = canUserModify();
-  container.innerHTML = farmTasks
-    .map(
-      (t) => `
-    <div class="card" style="margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <label style="display:flex; align-items:center; gap:10px; cursor:pointer; text-decoration:${t.done ? "line-through" : "none"}; opacity:${t.done ? "0.6" : "1"};">
-        <input type="checkbox" ${t.done ? "checked" : ""} onchange="toggleTaskDone('${t.id}', ${!!t.done})">
-        <span>${t.title} <small style="color:#9ca3af;">(${t.due || ""})</small></span>
-      </label>
-      ${canDel ? `<button onclick="deleteDocById('farmTasks','${t.id}')" style="background:#dc2626;color:white;border:none;padding:4px 8px;border-radius:6px;cursor:pointer;">🗑️</button>` : ""}
-    </div>
-  `
-    )
-    .join("");
-}
-
-// ===== إدارة المستخدمين (أدمن فقط) =====
-async function createNewUser() {
-  const name = (document.getElementById("newUserName")?.value || "").trim();
-  const email = (document.getElementById("newUserEmail")?.value || "").trim().toLowerCase();
-  const pass = document.getElementById("newUserPass")?.value || "";
-  const role = (document.getElementById("newUserRole")?.value || "").trim() || "مستخدم";
-  const msgEl = document.getElementById("userMsg");
-
-  if (!name || !email || pass.length < 6) {
-    alert("أدخل الاسم والإيميل وكلمة مرور لا تقل عن 6 أحرف");
-    return;
-  }
-
-  let secondaryApp = null;
-  try {
-    secondaryApp = firebase.initializeApp(firebaseConfig, "SecondaryUserCreate_" + Date.now());
-    await secondaryApp.auth().createUserWithEmailAndPassword(email, pass);
-    await db.collection("users").doc(email).set({
-      name,
-      role,
-      perms: ["tx"],
-      canDelete: false,
-      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-    });
-    if (msgEl) msgEl.innerText = "✅ تم إنشاء حساب المستخدم بنجاح";
-    document.getElementById("newUserName").value = "";
-    document.getElementById("newUserEmail").value = "";
-    document.getElementById("newUserPass").value = "";
-    document.getElementById("newUserRole").value = "";
-  } catch (err) {
-    alert("خطأ في إنشاء الحساب: " + err.message);
-  } finally {
-    if (secondaryApp) await secondaryApp.delete();
-  }
-}
-
-async function toggleUserPerm(email, perm, checked) {
-  const user = allUsers.find((u) => u.id === email);
-  if (!user) return;
-  let perms = Array.isArray(user.perms) ? [...user.perms] : [];
-  if (checked && !perms.includes(perm)) perms.push(perm);
-  if (!checked) perms = perms.filter((p) => p !== perm);
-  await db.collection("users").doc(email).update({
-    perms,
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-  });
-}
-
-async function toggleUserCanDelete(email, checked) {
-  await db.collection("users").doc(email).update({
-    canDelete: checked,
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-  });
 }
 
 function renderUsersList() {
-  const container = document.getElementById("usersListContainer");
+  const container = document.getElementById("usersList");
   if (!container) return;
-  const permList = [
-    { key: "tx", label: "معاملات" },
-    { key: "balance", label: "الرصيد" },
-    { key: "stock", label: "مخازن" },
-    { key: "reports", label: "تقارير" },
-    { key: "tasks", label: "مهام" }
-  ];
-
-  container.innerHTML = allUsers
-    .map((u) => {
-      const perms = Array.isArray(u.perms) ? u.perms : [];
-      const isAdm = u.role === "admin";
-      return `
-        <div style="border-bottom:1px solid #27272a; padding:12px 0;">
-          <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-            <div><b>${u.name || u.id}</b> <small style="color:#9ca3af;">(${u.id})</small></div>
-            <span style="color:#4ade80; font-size:13px;">${isAdm ? "مدير النظام" : (u.role || "مستخدم")}</span>
-          </div>
-          ${
-            isAdm
-              ? '<div style="font-size:12px; color:#9ca3af;">يمتلك كل الصلاحيات تلقائياً</div>'
-              : `<div style="display:flex; gap:12px; flex-wrap:wrap; font-size:13px;">
-                  ${permList
-                    .map(
-                      (p) => `
-                    <label style="display:flex; align-items:center; gap:4px; cursor:pointer;">
-                      <input type="checkbox" ${perms.includes(p.key) ? "checked" : ""} onchange="toggleUserPerm('${u.id}','${p.key}',this.checked)">
-                      <span>${p.label}</span>
-                    </label>
-                  `
-                    )
-                    .join("")}
-                  <label style="display:flex; align-items:center; gap:4px; cursor:pointer; color:#f87171;">
-                    <input type="checkbox" ${u.canDelete ? "checked" : ""} onchange="toggleUserCanDelete('${u.id}',this.checked)">
-                    <span>صلاحية الحذف</span>
-                  </label>
-                </div>`
-          }
-        </div>
-      `;
-    })
-    .join("");
-}
-
-// ===== الحذف العام =====
-async function deleteDocById(col, id) {
-  if (!canUserModify()) {
-    alert("ليس لديك صلاحية الحذف");
+  if (farmUsers.length === 0) {
+    container.innerHTML = "<p style='color:#a1a1aa;'>لا يوجد مستخدمون مسجلون.</p>";
     return;
   }
-  if (!confirm("هل أنت متأكد من الحذف؟")) return;
-  await db.collection(col).doc(id).delete();
+
+  container.innerHTML = farmUsers.map((u) => {
+    const isSelf = u.email === currentUserEmail;
+    const isRowAdmin = u.role === "admin";
+    const userPerms = Array.isArray(u.perms) ? u.perms : (ROLE_DEFAULT_PERMS[u.role] || []);
+    const canDel = isRowAdmin ? true : !!u.canDelete;
+
+    const permBoxes = isRowAdmin
+      ? `<span style="color:#4ade80; font-size:13px;">صلاحية كاملة على جميع الأقسام</span>`
+      : PERM_OPTIONS.map((p) => `
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px;">
+            <input type="checkbox" ${userPerms.includes(p.key) ? "checked" : ""} onchange="toggleUserPerm('${u.email}', '${p.key}', this.checked)" style="width:auto;">
+            <span>${p.label}</span>
+          </label>
+        `).join("") + `
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:13px; color:#facc15;">
+            <input type="checkbox" ${canDel ? "checked" : ""} onchange="toggleUserDelete('${u.email}', this.checked)" style="width:auto;">
+            <span>تعديل وحذف</span>
+          </label>
+        `;
+
+    return `
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+          <div>
+            <strong>${u.name || "-"}</strong> ${isSelf ? "<span style='color:#4ade80; font-size:12px;'>(أنت)</span>" : ""}
+            <div style="color:#a1a1aa; font-size:13px;">${u.email}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <select onchange="updateUserRole('${u.email}', this.value)" style="padding:6px; background:#27272a; color:white; border:1px solid #3f3f46; border-radius:6px;">
+              <option value="admin" ${u.role === "admin" ? "selected" : ""}>مدير عام</option>
+              <option value="accountant" ${u.role === "accountant" ? "selected" : ""}>محاسب</option>
+              <option value="storekeeper" ${u.role === "storekeeper" ? "selected" : ""}>أمين مخزن</option>
+              <option value="supervisor" ${u.role === "supervisor" ? "selected" : ""}>مشرف</option>
+            </select>
+            ${!isSelf ? `<button onclick="deleteFarmUser('${u.email}')" style="background:#ef4444; color:white; border:none; padding:6px 10px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:8px; padding-top:10px; border-top:1px solid #27272a;">
+          ${permBoxes}
+        </div>
+      </div>
+    `;
+  }).join("");
 }
 
-// ===== التصدير إلى Excel (.xlsx) =====
+function toggleUserPerm(email, permKey, isChecked) {
+  const u = farmUsers.find((x) => x.email === email);
+  if (!u) return;
+  let perms = Array.isArray(u.perms) ? [...u.perms] : [...(ROLE_DEFAULT_PERMS[u.role] || [])];
+  if (isChecked && !perms.includes(permKey)) perms.push(permKey);
+  if (!isChecked) perms = perms.filter((p) => p !== permKey);
+  db.collection("users").doc(email).update({ perms, updatedAt: Date.now() });
+}
+
+function toggleUserDelete(email, isChecked) {
+  db.collection("users").doc(email).update({ canDelete: !!isChecked, updatedAt: Date.now() });
+}
+
+function updateUserRole(email, newRole) {
+  const defaultPerms = ROLE_DEFAULT_PERMS[newRole] || [];
+  const canDelete = newRole === "admin" || newRole === "accountant" || newRole === "storekeeper";
+  db.collection("users").doc(email).update({ role: newRole, perms: defaultPerms, canDelete, updatedAt: Date.now() });
+}
+
+function deleteFarmUser(email) {
+  if (confirm("هل تريد إزالة صلاحية " + email + " من النظام؟")) {
+    db.collection("users").doc(email).delete();
+  }
+}
+
+function toggleStockMode() {
+  stockDetailedView = !stockDetailedView;
+  let btn = document.getElementById("stockModeBtn");
+  if (btn) btn.innerText = stockDetailedView ? "عرض المجمع" : "عرض التفصيلي";
+  renderStockView();
+}
+
+function clearStockFilters() {
+  document.getElementById("sumItemFilter").value = "";
+  document.getElementById("sumDateFilter").value = "";
+  renderStockView();
+}
+
+function renderStockView() {
+  let container = document.getElementById("stockContainer");
+  if (!container) return;
+  let itemF = document.getElementById("sumItemFilter")?.value || "";
+  let dateF = document.getElementById("sumDateFilter")?.value || "";
+
+  let filteredMoves = stockMoves.filter((m) =>
+    (!itemF || m.item === itemF) && (!dateF || m.date === dateF)
+  );
+
+  if (!stockDetailedView) {
+    let map = {};
+    stockItems.forEach((i) => {
+      if (!itemF || i.name === itemF) {
+        map[i.name] = { label: [i.name, i.cat, i.unit].filter(Boolean).join(" - "), inQ: 0, outQ: 0 };
+      }
+    });
+    filteredMoves.forEach((m) => {
+      if (!map[m.item]) map[m.item] = { label: m.item, inQ: 0, outQ: 0 };
+      let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
+      let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
+      map[m.item].inQ += inQty;
+      map[m.item].outQ += outQty;
+    });
+
+    let rows = Object.values(map);
+    if (rows.length === 0) {
+      container.innerHTML = "<p style='color:#a1a1aa;'>مفيش بيانات مطابقة.</p>";
+      return;
+    }
+
+    let trs = rows.map((r, idx) => {
+      let net = r.inQ - r.outQ;
+      return `
+        <tr style="background:${idx % 2 === 0 ? '#1e293b' : '#18181b'};">
+          <td>${idx + 1}</td>
+          <td>${r.label}</td>
+          <td style="color:#4ade80;">${r.inQ}</td>
+          <td style="color:#f87171;">${r.outQ}</td>
+          <td style="font-weight:bold; color:${net >= 0 ? '#60a5fa' : '#f87171'};">${net}</td>
+        </tr>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <table>
+        <thead style="background:#2563eb;">
+          <tr><th style="color:white;">#</th><th style="color:white;">الصنف</th><th style="color:white;">الوارد</th><th style="color:white;">المنصرف</th><th style="color:white;">الرصيد</th></tr>
+        </thead>
+        <tbody>${trs}</tbody>
+      </table>
+      <p style="margin-top:12px; color:#a1a1aa;">صفوف: <strong>${rows.length}</strong></p>
+    `;
+    return;
+  }
+
+  let list = filteredMoves.slice().reverse();
+  if (list.length === 0) {
+    container.innerHTML = "<p style='color:#a1a1aa;'>مفيش حركات مطابقة.</p>";
+    return;
+  }
+
+  let canDel = canUserModify();
+
+  let html = list.map((m) => {
+    let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
+    let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
+    let isIn = inQty > 0;
+    let qty = isIn ? inQty : outQty;
+    let color = isIn ? "#4ade80" : "#f87171";
+    let sign = isIn ? "+" : "-";
+    let extra = [m.fertType, m.active].filter(Boolean).join(" • ");
+    let filesHtml = (m.attachments || []).map((f, idx) =>
+      f.data ? `<button onclick="viewAttachment('${f.data}')" style="background:#3b82f6; color:white; border:none; padding:3px 8px; border-radius:5px; font-size:12px; cursor:pointer; margin-left:4px;">📎 مرفق ${idx + 1}</button>` : ""
+    ).join("");
+
+    return `
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="color:#a1a1aa;">${m.date}</span>
+          <strong style="color:${color}; font-size:17px;">${qty} ${sign}</strong>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="background:#27272a; padding:2px 8px; border-radius:5px; font-size:13px;">${m.item}</span>
+            <button onclick="toggleBox('menu-st-${m.docId}')" style="background:transparent; color:#a1a1aa; border:none; font-size:18px; cursor:pointer;">•••</button>
+          </div>
+        </div>
+        ${extra ? `<div style="color:#93c5fd; font-size:13px; margin-bottom:4px;">${extra}</div>` : ""}
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="color:#d4d4d8;">${m.note || "بدون وصف"}</span>
+          <div>${filesHtml}</div>
+        </div>
+        <div id="menu-st-${m.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
+          ${canDel ? `<button onclick="editMove('${m.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>` : ""}
+          <button onclick="duplicateMove('${m.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
+          ${canDel ? `<button onclick="deleteMove('${m.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  container.innerHTML = html + `<p style="margin-top:12px; color:#a1a1aa;">المجموع: <strong>${list.length}</strong></p>`;
+}
+
+function toggleSort(page) {
+  sortNewestFirst = !sortNewestFirst;
+  if (page === "list-tx") renderTxCards();
+  if (page === "items") renderItemCards();
+  if (page === "tasks") renderTaskCards();
+}
+
+function toggleTaskForm() {
+  let box = document.getElementById("taskFormBox");
+  box.style.display = box.style.display === "none" ? "block" : "none";
+}
+
+function renderTaskCards() {
+  let container = document.getElementById("taskCards");
+  if (!container) return;
+  let q = (document.getElementById("taskSearch")?.value || "").trim().toLowerCase();
+  let list = farmTasks.filter((t) =>
+    (t.title || "").toLowerCase().includes(q) || (t.to || "").toLowerCase().includes(q) || (t.from || "").toLowerCase().includes(q)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+
+  if (list.length === 0) {
+    container.innerHTML = "<p style='color:#a1a1aa;'>مفيش مهام مسجلة لسه.</p>";
+    return;
+  }
+
+  let canDel = canUserModify();
+
+  let html = list.map((t) => {
+    let pColor = t.priority === "عاجل" ? "#ef4444" : (t.priority === "متوسط" ? "#eab308" : "#22c55e");
+    let filesHtml = (t.attachments || []).map((f, idx) =>
+      f.data ? `<button onclick="viewAttachment('${f.data}')" style="background:#3b82f6; color:white; border:none; padding:3px 8px; border-radius:5px; font-size:12px; cursor:pointer; margin-left:4px;">📎 مرفق ${idx + 1}</button>` : ""
+    ).join("");
+
+    return `
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong style="text-decoration:${t.done ? 'line-through' : 'none'}; color:${t.done ? '#71717a' : '#ffffff'}; font-size:16px;">${t.title}</strong>
+          <div style="display:flex; align-items:center; gap:8px;">
+            ${t.priority ? `<span style="background:${pColor}; color:#18181b; padding:2px 8px; border-radius:5px; font-size:12px; font-weight:bold;">${t.priority}</span>` : ""}
+            <button onclick="toggleBox('menu-task-${t.docId}')" style="background:transparent; color:#a1a1aa; border:none; font-size:18px; cursor:pointer;">•••</button>
+          </div>
+        </div>
+        <div style="color:#d4d4d8; font-size:14px; margin-bottom:6px;">${t.details || ""}</div>
+        <div style="color:#a1a1aa; font-size:13px; margin-bottom:6px;">
+          من: <strong>${t.from || "-"}</strong> ← إلى: <strong>${t.to || t.owner || "-"}</strong>
+          ${t.dueDate ? ` | المطلوب: ${t.dueDate}` : ""}
+        </div>
+        ${t.notes ? `<div style="color:#93c5fd; font-size:13px; margin-bottom:6px;">ملاحظات: ${t.notes}</div>` : ""}
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span onclick="toggleFarmTask('${t.docId}', ${t.done})" style="cursor:pointer; font-size:13px; color:${t.done ? '#4ade80' : '#facc15'};">
+            ${t.done ? 'تم التنفيذ ✅' : 'قيد التنفيذ ⏳ (اضغط للتغيير)'}
+          </span>
+          <div>${filesHtml}</div>
+        </div>
+        <div id="menu-task-${t.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
+          <button onclick="editFarmTask('${t.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
+          <button onclick="duplicateFarmTask('${t.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
+          ${canDel ? `<button onclick="deleteFarmTask('${t.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  container.innerHTML = html + `<p style="margin-top:12px; color:#a1a1aa;">المجموع: <strong>${list.length}</strong></p>`;
+}
+
+function editFarmTask(docId) {
+  let t = farmTasks.find((x) => x.docId === docId);
+  if (!t) return;
+  editingTaskId = docId;
+  document.getElementById("taskFormBox").style.display = "block";
+  document.getElementById("fTaskTitle").value = t.title || "";
+  document.getElementById("fTaskDetails").value = t.details || "";
+  document.getElementById("fTaskFrom").value = t.from || "";
+  document.getElementById("fTaskTo").value = t.to || "";
+  document.getElementById("fTaskDue").value = t.dueDate || "";
+  document.getElementById("fTaskPriority").value = t.priority || "";
+  document.getElementById("fTaskDone").checked = !!t.done;
+  document.getElementById("fTaskNotes").value = t.notes || "";
+}
+
+function duplicateFarmTask(docId) {
+  let t = farmTasks.find((x) => x.docId === docId);
+  if (!t) return;
+  let { docId: _, ...copy } = t;
+  copy.createdAt = Date.now();
+  db.collection("farmTasks").add(copy);
+}
+
+function renderItemCards() {
+  let container = document.getElementById("itemCards");
+  if (!container) return;
+  let q = (document.getElementById("itemSearch")?.value || "").trim().toLowerCase();
+  let list = stockItems.filter((i) =>
+    (i.name || "").toLowerCase().includes(q) || (i.cat || "").toLowerCase().includes(q)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+
+  if (list.length === 0) {
+    container.innerHTML = "<p style='color:#a1a1aa;'>مفيش أصناف مسجلة لسه.</p>";
+    return;
+  }
+
+  let canDel = canUserModify();
+
+  let html = list.map((item) => {
+    let bal = getItemBalance(item.name);
+    let sub = [item.unit, item.cat].filter(Boolean).join("، ");
+    return `
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <strong style="font-size:16px;">${item.name}</strong>
+            <div style="color:#a1a1aa; font-size:13px; margin-top:4px;">${sub}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:12px;">
+            <strong style="color:${bal > 0 ? '#4ade80' : '#f87171'}; font-size:16px;">الرصيد: ${bal}</strong>
+            ${canDel ? `<button onclick="toggleBox('menu-item-${item.docId}')" style="background:transparent; color:#a1a1aa; border:none; font-size:18px; cursor:pointer;">•••</button>` : ""}
+          </div>
+        </div>
+        ${canDel ? `
+        <div id="menu-item-${item.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
+          <button onclick="editItem('${item.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>
+          <button onclick="deleteItem('${item.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>
+        </div>` : ""}
+      </div>
+    `;
+  }).join("");
+
+  container.innerHTML = html + `<p style="margin-top:12px; color:#a1a1aa;">المجموع: <strong>${list.length}</strong></p>`;
+}
+
+function editItem(docId) {
+  let item = stockItems.find((i) => i.docId === docId);
+  if (!item) return;
+  editingItemId = docId;
+  document.getElementById("newItemName").value = item.name;
+  document.getElementById("newItemUnit").value = item.unit || "";
+  document.getElementById("newItemCat").value = item.cat || "";
+  document.getElementById("saveItemBtn").innerText = "حفظ التعديل";
+}
+
+function clearTxDates() {
+  document.getElementById("txFromDate").value = "";
+  document.getElementById("txToDate").value = "";
+  renderTxCards();
+}
+
+function renderTxCards() {
+  let container = document.getElementById("txCards");
+  if (!container) return;
+  let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
+  let fromD = document.getElementById("txFromDate")?.value || "";
+  let toD = document.getElementById("txToDate")?.value || "";
+  let list = transactions.filter((tx) =>
+    (tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)) &&
+    (!fromD || tx.date >= fromD) &&
+    (!toD || tx.date <= toD)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+
+  let sumIn = 0, sumOut = 0;
+  list.forEach((tx) => { sumIn += tx.income || 0; sumOut += tx.expense || 0; });
+  let sumEl = document.getElementById("txPeriodSummary");
+  if (sumEl) {
+    sumEl.innerHTML = `
+      <div style="display:flex; justify-content:space-around; flex-wrap:wrap; gap:8px; background:#18181b; padding:10px; border-radius:8px; border:1px solid #3f3f46; font-size:14px;">
+        <span>الوارد: <strong style="color:#4ade80;">${sumIn.toLocaleString()}</strong></span>
+        <span>المنصرف: <strong style="color:#f87171;">${sumOut.toLocaleString()}</strong></span>
+        <span>الصافي: <strong style="color:${sumIn - sumOut >= 0 ? '#60a5fa' : '#f87171'};">${(sumIn - sumOut).toLocaleString()}</strong></span>
+      </div>
+    `;
+  }
+
+  if (list.length === 0) {
+    container.innerHTML = "<p style='color:#a1a1aa;'>مفيش معاملات مطابقة للبحث.</p>";
+    return;
+  }
+
+  let canDel = canUserModify();
+
+  let html = list.map((tx) => {
+    let isIncome = tx.income > 0;
+    let amount = isIncome ? tx.income : tx.expense;
+    let color = isIncome ? "#4ade80" : "#f87171";
+    let sign = isIncome ? "+" : "-";
+    let filesHtml = (tx.attachments || []).map((f, idx) =>
+      f.data ? `<button onclick="viewAttachment('${f.data}')" style="background:#3b82f6; color:white; border:none; padding:3px 8px; border-radius:5px; font-size:12px; cursor:pointer; margin-left:4px;">📎 مرفق ${idx + 1}</button>` : ""
+    ).join("");
+
+    return `
+      <div style="background:#18181b; padding:14px; border-radius:8px; margin-bottom:10px; border:1px solid #3f3f46;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span style="color:#a1a1aa;">${tx.date}</span>
+          <strong style="color:${color}; font-size:17px;">${amount.toLocaleString()} ${sign}</strong>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="background:#27272a; padding:2px 8px; border-radius:5px; font-size:13px;">${tx.type}</span>
+            <button onclick="toggleBox('menu-tx-${tx.docId}')" style="background:transparent; color:#a1a1aa; border:none; font-size:18px; cursor:pointer;">•••</button>
+          </div>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span>${tx.desc}</span>
+          <div>${filesHtml}</div>
+        </div>
+        <div id="menu-tx-${tx.docId}" style="display:none; gap:8px; margin-top:10px; padding-top:8px; border-top:1px solid #27272a;">
+          ${canDel ? `<button onclick="editTx('${tx.docId}')" style="background:#3b82f6; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تعديل</button>` : ""}
+          <button onclick="duplicateTx('${tx.docId}')" style="background:#eab308; color:#18181b; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">تكرار</button>
+          ${canDel ? `<button onclick="deleteTx('${tx.docId}')" style="background:#ef4444; color:white; border:none; padding:5px 12px; border-radius:6px; cursor:pointer;">حذف</button>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  container.innerHTML = html + `<p style="margin-top:12px; color:#a1a1aa;">المجموع: <strong>${list.length}</strong></p>`;
+}
+
+function editTx(docId) {
+  let tx = transactions.find((t) => t.docId === docId);
+  if (!tx) return;
+  editingTxId = docId;
+  showPage("add-tx", true);
+  document.getElementById("txDate").value = tx.date;
+  document.getElementById("txIncome").value = tx.income || "";
+  document.getElementById("txExpense").value = tx.expense || "";
+  document.getElementById("txDesc").value = tx.desc;
+  renderTxTypeOptions(tx.type);
+}
+
+function duplicateTx(docId) {
+  let tx = transactions.find((t) => t.docId === docId);
+  if (!tx) return;
+  let { docId: _, ...copy } = tx;
+  copy.createdAt = Date.now();
+  db.collection("transactions").add(copy);
+}
+
+function editMove(docId) {
+  let m = stockMoves.find((x) => x.docId === docId);
+  if (!m) return;
+  editingMoveId = docId;
+  showPage("add-stock", true);
+  document.getElementById("stDate").value = m.date;
+  document.getElementById("stIn").value = m.inQty || "";
+  document.getElementById("stOut").value = m.outQty || "";
+  document.getElementById("stItem").value = m.item;
+  document.getElementById("stFertType").value = m.fertType || "";
+  document.getElementById("stActive").value = m.active || "";
+  document.getElementById("stNote").value = m.note || "";
+}
+
+function duplicateMove(docId) {
+  let m = stockMoves.find((x) => x.docId === docId);
+  if (!m) return;
+  let { docId: _, ...copy } = m;
+  copy.createdAt = Date.now();
+  db.collection("stockMoves").add(copy);
+}
+
+function toggleBox(boxId) {
+  let box = document.getElementById(boxId);
+  box.style.display = box.style.display === "none" ? "flex" : "none";
+}
+
+function renderTxTypeOptions(selectedValue) {
+  let select = document.getElementById("txType");
+  let searchEl = document.getElementById("txTypeSearch");
+  if (!select) return;
+  let q = searchEl ? searchEl.value.trim().toLowerCase() : "";
+  let filtered = Array.from(new Set(customTypes)).filter((t) => t.toLowerCase().includes(q));
+  select.innerHTML = `<option value="">- تحديد -</option>` +
+    filtered.map((t) => `<option value="${t}">${t}</option>`).join("");
+  if (selectedValue) select.value = selectedValue;
+}
+
+async function saveNewTxType() {
+  let input = document.getElementById("newTypeInput");
+  let name = input.value.trim();
+  if (!name) return;
+  await db.collection("txTypes").add({ name, createdAt: Date.now() });
+  input.value = "";
+  document.getElementById("newTypeBox").style.display = "none";
+  setTimeout(() => renderTxTypeOptions(name), 300);
+}
+
+function renderStockDropdowns() {
+  let stItem = document.getElementById("stItem");
+  let stFert = document.getElementById("stFertType");
+  let stActive = document.getElementById("stActive");
+  if (stItem) {
+    let cur = stItem.value;
+    stItem.innerHTML = `<option value="">- تحديد -</option>` +
+      stockItems.map((i) => `<option value="${i.name}">${i.name} (${i.unit})</option>`).join("");
+    if (cur) stItem.value = cur;
+  }
+  if (stFert) {
+    let cur = stFert.value;
+    stFert.innerHTML = `<option value="">- تحديد -</option>` +
+      Array.from(new Set(customFertTypes)).map((f) => `<option value="${f}">${f}</option>`).join("");
+    if (cur) stFert.value = cur;
+  }
+  if (stActive) {
+    let cur = stActive.value;
+    stActive.innerHTML = `<option value="">- تحديد -</option>` +
+      Array.from(new Set(customActiveTypes)).map((a) => `<option value="${a}">${a}</option>`).join("");
+    if (cur) stActive.value = cur;
+  }
+}
+
+async function saveQuickItem() {
+  let name = document.getElementById("qItemName").value.trim();
+  let unit = document.getElementById("qItemUnit").value.trim() || "وحدة";
+  if (!name) return;
+  await db.collection("stockItems").add({ name, unit, cat: "", createdAt: Date.now() });
+  document.getElementById("qItemName").value = "";
+  document.getElementById("qItemUnit").value = "";
+  document.getElementById("quickItemBox").style.display = "none";
+  setTimeout(() => { document.getElementById("stItem").value = name; }, 300);
+}
+
+async function saveQuickOption(col, inputId, boxId) {
+  let input = document.getElementById(inputId);
+  let name = input.value.trim();
+  if (!name) return;
+  await db.collection(col).add({ name, createdAt: Date.now() });
+  input.value = "";
+  document.getElementById(boxId).style.display = "none";
+}
+
+function compressImages(inputEl) {
+  let files = Array.from(inputEl.files).slice(0, 10);
+  return Promise.all(files.map((file) => new Promise((resolve) => {
+    if (!file.type.startsWith("image/")) {
+      resolve({ name: file.name, data: null });
+      return;
+    }
+    let reader = new FileReader();
+    reader.onload = (e) => {
+      let img = new Image();
+      img.onload = () => {
+        let canvas = document.createElement("canvas");
+        let maxW = 800;
+        let scale = img.width > maxW ? maxW / img.width : 1;
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve({ name: file.name, data: canvas.toDataURL("image/jpeg", 0.6) });
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  })));
+}
+
+function viewAttachment(dataUrl) {
+  let win = window.open();
+  win.document.write(`<img src="${dataUrl}" style="max-width:100%;">`);
+}
+
+async function saveTransaction() {
+  let date = document.getElementById("txDate").value;
+  let income = Number(document.getElementById("txIncome").value) || 0;
+  let expense = Number(document.getElementById("txExpense").value) || 0;
+  let desc = document.getElementById("txDesc").value.trim();
+  let type = document.getElementById("txType").value;
+  if (!date || !desc || !type || (income === 0 && expense === 0)) {
+    alert("من فضلك املأ التاريخ والوصف والنوع واكتب مبلغ في الوارد أو المنصرف.");
+    return;
+  }
+  let attachments = await compressImages(document.getElementById("txFiles"));
+  if (editingTxId) {
+    let updateData = { date, income, expense, desc, type };
+    if (attachments.length > 0) updateData.attachments = attachments;
+    await db.collection("transactions").doc(editingTxId).update(updateData);
+    editingTxId = null;
+    showPage("list-tx");
+    return;
+  }
+  await db.collection("transactions").add({ date, income, expense, desc, type, attachments, createdAt: Date.now() });
+  document.getElementById("txIncome").value = "";
+  document.getElementById("txExpense").value = "";
+  document.getElementById("txDesc").value = "";
+  document.getElementById("txType").value = "";
+  document.getElementById("txFiles").value = "";
+  document.getElementById("txMsg").innerText = "تم حفظ المعاملة في السحابة! ☁️✅";
+}
+
+function deleteTx(docId) {
+  db.collection("transactions").doc(docId).delete();
+}
+
+async function addItem() {
+  let name = document.getElementById("newItemName").value.trim();
+  let unit = document.getElementById("newItemUnit").value.trim() || "وحدة";
+  let cat = document.getElementById("newItemCat").value.trim();
+  if (!name) return;
+  if (editingItemId) {
+    await db.collection("stockItems").doc(editingItemId).update({ name, unit, cat });
+    editingItemId = null;
+    document.getElementById("saveItemBtn").innerText = "إضافة صنف";
+  } else {
+    await db.collection("stockItems").add({ name, unit, cat, createdAt: Date.now() });
+  }
+  document.getElementById("newItemName").value = "";
+  document.getElementById("newItemUnit").value = "";
+  document.getElementById("newItemCat").value = "";
+}
+
+function deleteItem(docId) {
+  db.collection("stockItems").doc(docId).delete();
+}
+
+function getItemBalance(itemName) {
+  let total = 0;
+  stockMoves.forEach((m) => {
+    if (m.item === itemName) {
+      if (m.inQty !== undefined || m.outQty !== undefined) {
+        total += (m.inQty || 0) - (m.outQty || 0);
+      } else {
+        total += m.type === "in" ? m.qty : -m.qty;
+      }
+    }
+  });
+  return total;
+}
+
+async function saveStockMove() {
+  let date = document.getElementById("stDate").value;
+  let inQty = Number(document.getElementById("stIn").value) || 0;
+  let outQty = Number(document.getElementById("stOut").value) || 0;
+  let item = document.getElementById("stItem").value;
+  let fertType = document.getElementById("stFertType").value;
+  let active = document.getElementById("stActive").value;
+  let note = document.getElementById("stNote").value.trim();
+
+  if (!date || !item || (inQty === 0 && outQty === 0)) {
+    alert("من فضلك اختر التاريخ والصنف واكتب كمية في الوارد أو المنصرف.");
+    return;
+  }
+
+  let attachments = await compressImages(document.getElementById("stFiles"));
+  if (editingMoveId) {
+    let updateData = { date, inQty, outQty, item, fertType, active, note };
+    if (attachments.length > 0) updateData.attachments = attachments;
+    await db.collection("stockMoves").doc(editingMoveId).update(updateData);
+    editingMoveId = null;
+    showPage("stock-list");
+    return;
+  }
+  await db.collection("stockMoves").add({
+    date, inQty, outQty, item, fertType, active, note, attachments, createdAt: Date.now()
+  });
+
+  document.getElementById("stIn").value = "";
+  document.getElementById("stOut").value = "";
+  document.getElementById("stItem").value = "";
+  document.getElementById("stFertType").value = "";
+  document.getElementById("stActive").value = "";
+  document.getElementById("stNote").value = "";
+  document.getElementById("stFiles").value = "";
+  document.getElementById("stMsg").innerText = "تم حفظ الحركة في السحابة! ☁️✅";
+}
+
+function deleteMove(docId) {
+  db.collection("stockMoves").doc(docId).delete();
+}
+
+async function addReport() {
+  let date = document.getElementById("repDate").value || new Date().toISOString().split("T")[0];
+  let title = document.getElementById("repTitle").value.trim();
+  let details = document.getElementById("repDetails").value.trim();
+  if (!title) return;
+  let attachments = await compressImages(document.getElementById("repFiles"));
+  await db.collection("farmReports").add({ date, title, details, attachments, createdAt: Date.now() });
+}
+
+function deleteReport(docId) {
+  db.collection("farmReports").doc(docId).delete();
+}
+
+async function saveFarmTask() {
+  let title = document.getElementById("fTaskTitle").value.trim();
+  let details = document.getElementById("fTaskDetails").value.trim();
+  let from = document.getElementById("fTaskFrom").value.trim();
+  let to = document.getElementById("fTaskTo").value.trim();
+  let dueDate = document.getElementById("fTaskDue").value;
+  let priority = document.getElementById("fTaskPriority").value;
+  let done = document.getElementById("fTaskDone").checked;
+  let notes = document.getElementById("fTaskNotes").value.trim();
+
+  if (!title || !details || !from || !to) {
+    alert("من فضلك املأ اسم المهمة والتفاصيل ومكلفة من وإلى.");
+    return;
+  }
+
+  let attachments = await compressImages(document.getElementById("fTaskFiles"));
+  if (editingTaskId) {
+    let updateData = { title, details, from, to, dueDate, priority, done, notes };
+    if (attachments.length > 0) updateData.attachments = attachments;
+    await db.collection("farmTasks").doc(editingTaskId).update(updateData);
+    editingTaskId = null;
+  } else {
+    await db.collection("farmTasks").add({
+      title, details, from, to, dueDate, priority, done, notes, attachments, createdAt: Date.now()
+    });
+  }
+  showPage("tasks");
+}
+
+function toggleFarmTask(docId, currentDone) {
+  db.collection("farmTasks").doc(docId).update({ done: !currentDone });
+}
+
+function deleteFarmTask(docId) {
+  db.collection("farmTasks").doc(docId).delete();
+}
+
+function toggleSidebar() {
+  document.querySelector(".sidebar").classList.toggle("open");
+}
+
 function downloadCSV(filename, headers, rows) {
   if (typeof XLSX !== "undefined") {
-    const aoa = [headers, ...rows];
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = headers.map((h, i) => {
-      const maxLen = Math.max(
-        String(h).length,
-        ...rows.map((r) => String(r[i] ?? "").length)
-      );
-      return { wch: Math.min(Math.max(maxLen + 4, 12), 45) };
-    });
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws["!cols"] = headers.map((h, i) => ({
+      wch: Math.max(String(h).length, ...rows.map((r) => String(r[i] ?? "").length), 12) + 4
+    }));
     const wb = XLSX.utils.book_new();
     wb.Workbook = { Views: [{ RTL: true }] };
     XLSX.utils.book_append_sheet(wb, ws, "البيانات");
-    XLSX.writeFile(wb, filename.replace(/\.csv$/i, "") + ".xlsx");
+    XLSX.writeFile(wb, filename.replace(/\.csv$/i, ".xlsx"));
     return;
   }
-
-  const csvContent =
-    "\uFEFF" +
-    [headers, ...rows]
-      .map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(";"))
-      .join("\n");
-  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = filename.replace(/\.xlsx$/i, "") + ".csv";
-  link.click();
+  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csv = [headers.map(esc).join(";"), ...rows.map((r) => r.map(esc).join(";"))].join("\n");
+  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function exportTxCSV() {
-  const list = getFilteredTransactions();
-  const headers = ["التاريخ", "النوع", "التصنيف", "المبلغ", "البيان", "بواسطة"];
-  const rows = list.map((t) => [t.date || "", t.kind || "", t.type || "", t.amount || 0, t.desc || "", t.createdBy || ""]);
-  downloadCSV("معاملات_المزرعة", headers, rows);
+  let q = (document.getElementById("txSearch")?.value || "").trim().toLowerCase();
+  let fromD = document.getElementById("txFromDate")?.value || "";
+  let toD = document.getElementById("txToDate")?.value || "";
+  let list = transactions.filter((tx) =>
+    (tx.desc.toLowerCase().includes(q) || tx.type.toLowerCase().includes(q) || tx.date.includes(q)) &&
+    (!fromD || tx.date >= fromD) &&
+    (!toD || tx.date <= toD)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+  const headers = ["التاريخ", "الوارد", "المنصرف", "النوع", "الوصف"];
+  const rows = list.map((tx) => [tx.date, tx.income || 0, tx.expense || 0, tx.type, tx.desc]);
+  downloadCSV(`المعاملات_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
 }
 
 function exportItemsCSV() {
-  const headers = ["الصنف", "النوع", "المادة الفعالة", "الوحدة", "الرصيد الحالي"];
-  const rows = stockItems.map((i) => [i.name || "", i.fert || "", i.active || "", i.unit || "", getItemBalance(i.name)]);
-  downloadCSV("أصناف_المخزن", headers, rows);
+  let q = (document.getElementById("itemSearch")?.value || "").trim().toLowerCase();
+  let list = stockItems.filter((i) =>
+    (i.name || "").toLowerCase().includes(q) || (i.cat || "").toLowerCase().includes(q)
+  );
+  if (sortNewestFirst) list = list.slice().reverse();
+  const headers = ["اسم الصنف", "الوحدة", "التصنيف", "الرصيد الحالي"];
+  const rows = list.map((i) => [i.name, i.unit || "", i.cat || "", getItemBalance(i.name)]);
+  downloadCSV(`الأصناف_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
 }
 
 function exportStockCSV() {
-  const list = getFilteredStockMoves();
-  const headers = ["التاريخ", "الحركة", "الصنف", "الكمية", "ملاحظات", "بواسطة"];
-  const rows = list.map((m) => [m.date || "", m.type || "", m.item || "", m.qty || 0, m.note || "", m.createdBy || ""]);
-  downloadCSV("حركات_المخزن", headers, rows);
+  let itemF = document.getElementById("sumItemFilter")?.value || "";
+  let dateF = document.getElementById("sumDateFilter")?.value || "";
+  let filteredMoves = stockMoves.filter((m) =>
+    (!itemF || m.item === itemF) && (!dateF || m.date === dateF)
+  );
+
+  if (!stockDetailedView) {
+    let map = {};
+    stockItems.forEach((i) => {
+      if (!itemF || i.name === itemF) {
+        map[i.name] = { label: [i.name, i.cat, i.unit].filter(Boolean).join(" - "), inQ: 0, outQ: 0 };
+      }
+    });
+    filteredMoves.forEach((m) => {
+      if (!map[m.item]) map[m.item] = { label: m.item, inQ: 0, outQ: 0 };
+      let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
+      let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
+      map[m.item].inQ += inQty;
+      map[m.item].outQ += outQty;
+    });
+    const headers = ["الصنف", "الوارد", "المنصرف", "الرصيد"];
+    const rows = Object.values(map).map((r) => [r.label, r.inQ, r.outQ, r.inQ - r.outQ]);
+    downloadCSV(`ملخص_المخازن_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
+  } else {
+    const headers = ["التاريخ", "الصنف", "الوارد", "المنصرف", "نوع التسميد", "المادة الفعالة", "الوصف"];
+    const rows = filteredMoves.slice().reverse().map((m) => {
+      let inQty = m.inQty !== undefined ? m.inQty : (m.type === "in" ? m.qty : 0);
+      let outQty = m.outQty !== undefined ? m.outQty : (m.type === "out" ? m.qty : 0);
+      return [m.date, m.item, inQty, outQty, m.fertType || "", m.active || "", m.note || ""];
+    });
+    downloadCSV(`حركات_المخازن_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
+  }
 }
+function applySavedTheme() {
+  const isLight = localStorage.getItem("farmTheme") === "light";
+  document.body.classList.toggle("light-mode", isLight);
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) btn.innerText = isLight ? "🌙 الوضع الليلي" : "☀️ الوضع النهاري";
+}
+
+function toggleTheme() {
+  const isLight = !document.body.classList.contains("light-mode");
+  localStorage.setItem("farmTheme", isLight ? "light" : "dark");
+  applySavedTheme();
+}
+
+applySavedTheme();
