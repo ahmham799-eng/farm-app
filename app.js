@@ -44,7 +44,7 @@ function applySavedTheme() {
     if (btn) btn.innerText = "🌙 الوضع الداكن";
   } else {
     document.body.classList.remove("light-mode");
-    if (btn) btn.innerText = "☀️ الوضع الفاتح";
+    if (btn) btn.innerText = "☀️ الوضع النهاري";
   }
 }
 
@@ -52,7 +52,7 @@ function toggleTheme() {
   const isLight = document.body.classList.toggle("light-mode");
   localStorage.setItem("farmTheme", isLight ? "light" : "dark");
   const btn = document.getElementById("themeToggleBtn");
-  if (btn) btn.innerText = isLight ? "🌙 الوضع الداكن" : "☀️ الوضع الفاتح";
+  if (btn) btn.innerText = isLight ? "🌙 الوضع الداكن" : "☀️ الوضع النهاري";
 }
 
 // ===== قائمة الموبايل =====
@@ -64,8 +64,8 @@ function toggleSidebar() {
 // ===== تسجيل الدخول والخروج =====
 function loginUser() {
   const email = (document.getElementById("loginEmail")?.value || "").trim().toLowerCase();
-  const pass = document.getElementById("loginPassword")?.value || "";
-  const errEl = document.getElementById("loginError");
+  const pass = document.getElementById("loginPass")?.value || "";
+  const errEl = document.getElementById("loginErr");
   if (errEl) errEl.innerText = "";
 
   if (!email || !pass) {
@@ -95,13 +95,13 @@ function logoutUser() {
 auth.onAuthStateChanged(async (user) => {
   applySavedTheme();
   const loginScreen = document.getElementById("loginScreen");
-  const appContainer = document.getElementById("appContainer");
+  const appLayout = document.getElementById("appLayout");
 
   if (!user) {
     currentUser = null;
     currentUserProfile = null;
     if (loginScreen) loginScreen.style.display = "flex";
-    if (appContainer) appContainer.style.display = "none";
+    if (appLayout) appLayout.style.display = "none";
     return;
   }
 
@@ -110,14 +110,14 @@ auth.onAuthStateChanged(async (user) => {
   try {
     const doc = await db.collection("users").doc(email).get();
     if (!doc.exists) {
-      const errEl = document.getElementById("loginError");
+      const errEl = document.getElementById("loginErr");
       if (errEl) errEl.innerText = "حسابك غير مضاف في صلاحيات المزرعة. تواصل مع الإدارة.";
       await auth.signOut();
       return;
     }
     currentUserProfile = { email, ...doc.data() };
     if (loginScreen) loginScreen.style.display = "none";
-    if (appContainer) appContainer.style.display = "flex";
+    if (appLayout) appLayout.style.display = "flex";
 
     applyRoleUI();
     startListeners();
@@ -125,7 +125,7 @@ auth.onAuthStateChanged(async (user) => {
     const allowed = getAllowedPages();
     showPage(allowed[0] || "add-tx");
   } catch (err) {
-    const errEl = document.getElementById("loginError");
+    const errEl = document.getElementById("loginErr");
     if (errEl) errEl.innerText = "خطأ في تحميل الصلاحيات: " + err.message;
   }
 });
@@ -152,7 +152,7 @@ function getAllowedPages() {
   const pages = [];
   if (hasUserPerm("tx")) pages.push("add-tx", "list-tx");
   if (hasUserPerm("balance")) pages.push("balance");
-  if (hasUserPerm("stock")) pages.push("items", "stock-move", "stock-list");
+  if (hasUserPerm("stock")) pages.push("add-stock", "stock-list", "items");
   if (hasUserPerm("reports")) pages.push("reports");
   if (hasUserPerm("tasks")) pages.push("tasks");
   if (isAdmin()) pages.push("users");
@@ -220,7 +220,7 @@ function startListeners() {
       db.collection("stockItems").onSnapshot((snap) => {
         stockItems = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         if (currentPage === "items") renderItemsTable();
-        if (currentPage === "stock-move") renderStockDropdowns();
+        if (currentPage === "add-stock") renderStockDropdowns();
         if (currentPage === "stock-list") renderPage("stock-list");
       })
     );
@@ -428,7 +428,7 @@ function renderPage(page) {
     `;
     renderTxTypeDropdown();
   } else if (page === "list-tx") {
-    title.innerText = "سجل المعاملات المالية";
+    title.innerText = "بيان معاملات - للمحاسب";
     body.innerHTML = `
       <div class="card">
         <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center;">
@@ -470,7 +470,7 @@ function renderPage(page) {
       </div>
     `;
   } else if (page === "items") {
-    title.innerText = "الأصناف والمخزون";
+    title.innerText = "بيان جميع الأصناف";
     body.innerHTML = `
       <div class="card" style="margin-bottom:16px;">
         <h3 style="margin-top:0;">إضافة صنف جديد</h3>
@@ -492,8 +492,8 @@ function renderPage(page) {
     `;
     renderStockItemsDropdowns();
     renderItemsTable();
-  } else if (page === "stock-move") {
-    title.innerText = "حركة مخزن (وارد / منصرف)";
+  } else if (page === "add-stock") {
+    title.innerText = "إضافة حركة مخزن";
     body.innerHTML = `
       <div class="card">
         <div class="form-group">
@@ -529,7 +529,7 @@ function renderPage(page) {
     `;
     renderStockDropdowns();
   } else if (page === "stock-list") {
-    title.innerText = "سجل حركات المخزن";
+    title.innerText = "بيان حركات مجمع";
     let itemOpts = stockItems.map((i) => `<option value="${i.name}">${i.name}</option>`).join("");
     body.innerHTML = `
       <div class="card">
@@ -547,7 +547,7 @@ function renderPage(page) {
     `;
     renderStockView();
   } else if (page === "reports") {
-    title.innerText = "التقارير اليومية للمزرعة";
+    title.innerText = "تقارير عامة";
     body.innerHTML = `
       <div class="card" style="margin-bottom:16px;">
         <div class="form-group">
@@ -569,7 +569,7 @@ function renderPage(page) {
     `;
     renderReportsList();
   } else if (page === "tasks") {
-    title.innerText = "مهام المزرعة";
+    title.innerText = "مهام تحت التنفيذ";
     body.innerHTML = `
       <div class="card" style="margin-bottom:16px;">
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -582,7 +582,7 @@ function renderPage(page) {
     `;
     renderTasksList();
   } else if (page === "users") {
-    title.innerText = "إدارة المستخدمين والصلاحيات";
+    title.innerText = "إدارة المستخدمين";
     body.innerHTML = `
       <div class="card" style="margin-bottom:16px;">
         <h3 style="margin-top:0;">إضافة مستخدم جديد</h3>
