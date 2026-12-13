@@ -11,22 +11,33 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="loginScreen" style="display:flex; justify-content:center; align-items:center; min-height:100vh; padding:20px;">
-    <div class="card" style="width:100%; max-width:380px;">
-      <h2 style="color:#4ade80; margin-bottom:20px; text-align:center;">🌱 تسجيل دخول المزرعة</h2>
+  <div id="loginScreen" class="login-wrapper" style="display:flex;">
+    <div class="login-card">
+      <div class="login-logo">
+        <img src="icon.jpg" alt="شعار المزرعة">
+      </div>
+      <h2 class="login-title">نظام إدارة المزرعة</h2>
+      <p class="login-subtitle">إدارة المعاملات والمخازن والمهام في مكان واحد</p>
+
       <div class="form-group">
         <label>البريد الإلكتروني</label>
-        <input type="email" id="loginEmail" placeholder="example@gmail.com">
+        <input type="email" id="loginEmail" placeholder="example@gmail.com" autocomplete="email">
       </div>
+
       <div class="form-group">
         <label>كلمة المرور</label>
-        <input type="password" id="loginPass" placeholder="••••••••">
+        <div style="position:relative;">
+          <input type="password" id="loginPass" placeholder="••••••••" onkeydown="if(event.key==='Enter') loginUser()" style="padding-left:42px;">
+          <button type="button" onclick="const p=document.getElementById('loginPass'); p.type=p.type==='password'?'text':'password';" title="إظهار / إخفاء" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#a1a1aa; font-size:18px; cursor:pointer;">👁️</button>
+        </div>
       </div>
-      <button class="btn-primary" style="width:100%;" onclick="loginUser()">دخول</button>
-      <p id="loginErr" style="color:#f87171; margin-top:12px; text-align:center;"></p>
+
+      <button class="login-btn" onclick="loginUser()">تسجيل الدخول</button>
+      <p id="loginErr" style="color:#f87171; margin-top:12px; text-align:center; font-size:14px;"></p>
+
+      <div class="login-footer">🔒 دخول آمن حسب صلاحيات المستخدم</div>
     </div>
   </div>
-
   <div class="layout" id="appLayout" style="display:none;">
     <!-- القائمة الجانبية -->
     <aside class="sidebar">
