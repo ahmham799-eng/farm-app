@@ -187,3 +187,54 @@ th {
     width: 100%;
   }
 }
+body.light-mode {
+  background: #f4f4f5;
+  color: #18181b;
+}
+body.light-mode .sidebar,
+body.light-mode .mobile-bar {
+  background: #ffffff;
+  color: #18181b;
+  border-color: #e4e4e7;
+}
+body.light-mode .card {
+  background: #ffffff;
+  border-color: #e4e4e7;
+  color: #18181b;
+}
+body.light-mode .menu-item {
+  color: #27272a;
+}
+body.light-mode .menu-item:hover {
+  background: #f4f4f5;
+}
+body.light-mode .menu-item.active {
+  background: #dcfce7;
+  color: #166534;
+}
+body.light-mode input,
+body.light-mode select {
+  background: #ffffff !important;
+  color: #18181b !important;
+  border-color: #d4d4d8 !important;
+}
+body.light-mode #userInfoBox,
+body.light-mode #pageBody div[style*="background:#18181b"] {
+  background: #f8fafc !important;
+  border-color: #e2e8f0 !important;
+  color: #18181b !important;
+}
+body.light-mode tr[style*="background:#1e293b"] {
+  background: #f1f5f9 !important;
+  color: #18181b !important;
+}
+body.light-mode tr[style*="background:#18181b"] {
+  background: #ffffff !important;
+  color: #18181b !important;
+}
+body.light-mode [style*="color:#a1a1aa"] {
+  color: #52525b !important;
+}
+body.light-mode [style*="color:#d4d4d8"] {
+  color: #3f3f46 !important;
+}

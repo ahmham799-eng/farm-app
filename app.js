@@ -1459,3 +1459,17 @@ function exportStockCSV() {
     downloadCSV(`حركات_المخازن_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
   }
 }
+function applySavedTheme() {
+  const isLight = localStorage.getItem("farmTheme") === "light";
+  document.body.classList.toggle("light-mode", isLight);
+  const btn = document.getElementById("themeToggleBtn");
+  if (btn) btn.innerText = isLight ? "🌙 الوضع الليلي" : "☀️ الوضع النهاري";
+}
+
+function toggleTheme() {
+  const isLight = !document.body.classList.contains("light-mode");
+  localStorage.setItem("farmTheme", isLight ? "light" : "dark");
+  applySavedTheme();
+}
+
+applySavedTheme();
