@@ -12,30 +12,57 @@
 </head>
 <body>
   <div id="loginScreen" class="login-wrapper" style="display:flex;">
-    <div class="login-card">
-      <div class="login-logo">
-        <img src="icon.jpg" alt="شعار المزرعة">
+    <div class="lamp-scene">
+      <!-- الأباجورة التفاعلية -->
+      <div class="lamp-box">
+        <div class="lamp-beam"></div>
+        <svg class="lamp-svg" viewBox="0 0 220 300" xmlns="http://www.w3.org/2000/svg">
+          <ellipse cx="95" cy="278" rx="44" ry="10" fill="#27272a" stroke="#52525b" stroke-width="2"/>
+          <rect x="86" y="255" width="18" height="22" rx="4" fill="#3f3f46"/>
+          <path d="M95 255 L65 170 L120 95" fill="none" stroke="#a1a1aa" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="65" cy="170" r="7" fill="#e4e4e7"/>
+          <circle cx="120" cy="95" r="6" fill="#e4e4e7"/>
+          <path d="M100 88 L155 62 C175 82 182 110 172 132 L112 118 Z" fill="#18181b" stroke="#71717a" stroke-width="2.5"/>
+          <ellipse cx="142" cy="125" rx="30" ry="9" transform="rotate(14 142 125)" fill="#27272a"/>
+          <circle class="lamp-bulb" cx="145" cy="128" r="11" fill="#f9a8d4"/>
+          <g class="lamp-cord" onclick="document.getElementById('loginScreen').classList.toggle('lamp-off')" title="اضغط لتشغيل / إطفاء النور">
+            <line x1="128" y1="122" x2="128" y2="190" stroke="#e4e4e7" stroke-width="2.5"/>
+            <circle cx="128" cy="196" r="7" fill="#f472b6" stroke="#fff" stroke-width="1.5"/>
+          </g>
+        </svg>
+        <div class="lamp-hint">💡 اضغط على الحبل لتشغيل / إطفاء النور</div>
       </div>
-      <h2 class="login-title">نظام إدارة المزرعة</h2>
-      <p class="login-subtitle">إدارة المعاملات والمخازن والمهام في مكان واحد</p>
 
-      <div class="form-group">
-        <label>البريد الإلكتروني</label>
-        <input type="email" id="loginEmail" placeholder="example@gmail.com" autocomplete="email">
-      </div>
-
-      <div class="form-group">
-        <label>كلمة المرور</label>
-        <div style="position:relative;">
-          <input type="password" id="loginPass" placeholder="••••••••" onkeydown="if(event.key==='Enter') loginUser()" style="padding-left:42px;">
-          <button type="button" onclick="const p=document.getElementById('loginPass'); p.type=p.type==='password'?'text':'password';" title="إظهار / إخفاء" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#a1a1aa; font-size:18px; cursor:pointer;">👁️</button>
+      <!-- كارت تسجيل الدخول -->
+      <div class="login-card lamp-card">
+        <div class="login-logo">
+          <img src="icon.jpg" alt="شعار المزرعة">
         </div>
+        <h2 class="login-title">مرحباً بك</h2>
+        <p class="login-subtitle">نظام إدارة المزرعة — سجّل دخولك للمتابعة</p>
+
+        <div class="form-group">
+          <label>البريد الإلكتروني</label>
+          <div class="input-icon-wrap">
+            <span class="input-icon">👤</span>
+            <input type="email" id="loginEmail" placeholder="example@gmail.com" autocomplete="email">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>كلمة المرور</label>
+          <div class="input-icon-wrap">
+            <span class="input-icon">🔒</span>
+            <input type="password" id="loginPass" placeholder="••••••••" onkeydown="if(event.key==='Enter') loginUser()" style="padding-left:42px;">
+            <button type="button" onclick="const p=document.getElementById('loginPass'); p.type=p.type==='password'?'text':'password';" title="إظهار / إخفاء" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:transparent; border:none; color:#a1a1aa; font-size:18px; cursor:pointer;">👁️</button>
+          </div>
+        </div>
+
+        <button class="login-btn lamp-btn" onclick="loginUser()">تسجيل الدخول ←</button>
+        <p id="loginErr" style="color:#f87171; margin-top:12px; text-align:center; font-size:14px;"></p>
+
+        <div class="login-footer">🔒 دخول آمن حسب صلاحيات المستخدم</div>
       </div>
-
-      <button class="login-btn" onclick="loginUser()">تسجيل الدخول</button>
-      <p id="loginErr" style="color:#f87171; margin-top:12px; text-align:center; font-size:14px;"></p>
-
-      <div class="login-footer">🔒 دخول آمن حسب صلاحيات المستخدم</div>
     </div>
   </div>
   <div class="layout" id="appLayout" style="display:none;">
